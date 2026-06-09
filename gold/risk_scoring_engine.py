@@ -396,12 +396,12 @@ def main():
 
     console.print(f"\n  Risk Band Distribution:")
     for band, count in portfolio["risk_band_distribution"].items():
-        bar = "█" * count
+        bar = "#" * count
         console.print(f"    {band:<15} {bar} ({count})")
 
     console.print(f"\n  Component Averages:")
     for comp, score in portfolio["average_component_scores"].items():
-        bar = "█" * int(score / 2)
+        bar = "#" * int(score / 2)
         console.print(f"    {comp:<25} {bar} {score}/100")
 
     console.print("\n[bold green]Risk Scoring Engine — Ready[/bold green]")

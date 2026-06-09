@@ -97,7 +97,7 @@ USER: "Show me loss ratios by state for coastal flood zones in 2024"
 │  │ • SKOS Code Schemes (flood zones, occupancy, CRS) │   │
 │  │ • OTTR Templates (reusable ontology patterns)     │   │
 │  │ • Business Documents (NFIP Manual, CRS Guide)     │   │
-│  │ • RDF Knowledge Graph (2500+ triples)             │   │
+│  │ • RDF Knowledge Graph (910+ triples)              │   │
 │  └──────────────────────────────────────────────────┘   │
 │  Standards: RDF, RDFS, OWL, DCAT, SKOS, OTTR, PROV      │
 │  IRI Base: https://semanticmedallion.dev/                │
@@ -108,7 +108,7 @@ USER: "Show me loss ratios by state for coastal flood zones in 2024"
 │  │ gold_flood_risk_by_zone     gold_repetitive_loss   │
 │  │ gold_community_risk_index   gold_severity_trends   │
 │  │ gold_building_risk_profile  gold_policy_penetration│
-│  │ gold_premium_adequacy       gold_risk_scoring      │
+│  │ gold_premium_adequacy       gold_hotspots          │
 │  └──────────────────────────────────────────────────┘   │
 │  Computed: Loss Ratio, Claims Frequency, Risk Scores     │
 ├─────────────────────────────────────────────────────────┤
@@ -152,7 +152,7 @@ USER: "Show me loss ratios by state for coastal flood zones in 2024"
 
 **What it is**: RDF is the W3C's foundational standard for representing information as **triples**: (subject, predicate, object). Think of it as "sentences for machines."
 
-**How we use it**: Every entity in our semantic layer is an RDF resource. Our Knowledge Graph contains 2,500+ triples like:
+**How we use it**: Every entity in our semantic layer is an RDF resource. Our Knowledge Graph contains 910+ triples like:
 
 ```turtle
 @prefix sm-g: <https://semanticmedallion.dev/glossary/> .
@@ -389,11 +389,26 @@ python -m silver.quality_engine
 # Gold: Run risk scoring demo
 python -m gold.risk_scoring_engine
 
+# Gold: Run loss ratio analysis
+python -m gold.loss_ratio_analysis
+
+# Gold: Run claim summary
+python -m gold.claim_summary
+
 # Semantic: Build knowledge graph with RDF/DCAT/SKOS/OTTR
 python -m semantic.semantic_web_catalog
 
+# Semantic: Download & parse business documents
+python -m semantic.business_docs_ingestion
+
 # AI: Test natural language → SQL engine
 python -m ai_interface.query_engine
+
+# Spark: Test SparkSession + Delta Lake setup
+python -m spark.spark_manager
+
+# Run all tests (116 tests, all layers)
+python -m pytest tests/ -v
 ```
 
 ### AI Query Examples
@@ -426,8 +441,8 @@ print(result["suggested_visualization"])
 ```
 semantic_medallion/
 ├── config/
-│   ├── settings.py           # Central configuration (Databricks, FEMA API, IRIs, Spark)
-│   └── code_mappings.py       # NFIP domain code → business description dictionaries
+│   ├── settings.py                # Central configuration (Databricks, FEMA API, IRIs, Spark)
+│   └── code_mappings.py            # NFIP domain code → business description dictionaries
 │
 ├── bronze/
 │   ├── 00_fetch_field_metadata.py  # ★ FEMA field metadata ingestion (Name, Title, Type, Desc)
@@ -437,24 +452,99 @@ semantic_medallion/
 │   └── quality_engine.py           # Metadata-driven cleaning, validation, quarantine
 │
 ├── gold/
-│   └── risk_scoring_engine.py      # Composite risk scoring (Flood Zone + Elevation + Loss + CRS)
+│   ├── claim_summary.py            # Claims aggregation by state/zone/year/month
+│   ├── loss_ratio_analysis.py      # Loss Ratio = Claims Paid / Coverage per segment
+│   ├── flood_risk_by_zone.py       # Risk stratification with zone labels & risk levels
+│   ├── repetitive_loss_hotspots.py # RL/SRL geographic clustering
+│   ├── community_risk_index.py     # Composite community risk scoring
+│   ├── severity_trends.py          # YoY severity change with LAG window function
+│   ├── building_risk_profile.py    # Risk by occupancy/basement/floors
+│   ├── policy_penetration.py       # Coverage gap analysis
+│   ├── premium_adequacy.py         # Premium/Claims ratio with pricing status
+│   └── risk_scoring_engine.py      # Composite risk scoring (Zone + Elevation + Loss + CRS)
 │
 ├── semantic/
-│   └── semantic_web_catalog.py     # RDF Knowledge Graph, SKOS, DCAT, OTTR, IRI generator
+│   ├── semantic_web_catalog.py     # RDF Knowledge Graph, SKOS, DCAT, OTTR, IRI generator
+│   └── business_docs_ingestion.py  # NFIP Manual, CRS Guide, industry standards parser
 │
 ├── ai_interface/
-│   └── query_engine.py             # NL → SQL engine, Semantic Context Provider, Query Validator
+│   └── query_engine.py             # NL → SQL engine (Claude API + template fallback)
 │
 ├── orchestration/
 │   └── pipeline_runner.py          # End-to-end pipeline, checkpointing, metadata drift detection
 │
-├── docs/
-│   ├── architecture.md             # Complete architecture documentation
-│   └── downloaded/                 # NFIP Manual, CRS Guide, insurance standards
+├── spark/
+│   └── spark_manager.py            # SparkSession manager with Delta Lake, Unity Catalog
 │
+├── databricks/
+│   ├── notebooks/
+│   │   └── 00_setup_unity_catalog.py   # UC catalog/schema/table creation & permissions
+│   └── workflows/
+│       └── semantic_medallion_workflow.json  # 8-task Databricks Workflow DAG
+│
+├── tests/
+│   ├── test_bronze_ingestion.py     # 15 tests — FemaAPIClient
+│   ├── test_silver_quality.py       # 27 tests — TypeCaster, Validators, Pipeline
+│   ├── test_gold_metrics.py         # 21 tests — RiskScoringEngine, RiskBands, KPIs
+│   └── test_semantic_layer.py       # 53 tests — RDF, SKOS, DCAT, OTTR, IRI, KnowledgeGraph
+│
+├── logging_config.py                # JSON-structured logging with layer routing & correlation IDs
 ├── requirements.txt
-└── README.md                       # This file
+└── README.md                        # This file
 ```
+
+---
+
+## 🧪 Test Suite
+
+The project includes **116 tests** across all layers, covering data ingestion, quality validation, risk scoring, and the semantic knowledge graph.
+
+```bash
+# Run all tests
+python -m pytest tests/ -v
+
+# Run specific layer tests
+python -m pytest tests/test_bronze_ingestion.py -v   # 15 tests — FEMA API client
+python -m pytest tests/test_silver_quality.py -v      # 27 tests — Quality engine
+python -m pytest tests/test_gold_metrics.py -v         # 21 tests — Risk scoring & KPIs
+python -m pytest tests/test_semantic_layer.py -v       # 53 tests — RDF, SKOS, DCAT, OTTR
+```
+
+| Layer | Tests | Coverage |
+|---|---|---|
+| Bronze | 15 | FemaAPIClient: pagination, retry, batch ingestion |
+| Silver | 27 | TypeCaster, DomainValidator, RangeValidator, NullCategorizer, Deduplicator, Pipeline |
+| Gold | 21 | RiskBand classification, RiskScoringEngine, property & portfolio assessment |
+| Semantic | 53 | IRIGenerator, Triple, KnowledgeGraph, OTTRTemplate, SemanticCatalogBuilder |
+
+---
+
+## ☁️ Databricks Deployment
+
+### Unity Catalog Setup
+
+The [Unity Catalog setup notebook](databricks/notebooks/00_setup_unity_catalog.py) creates the full catalog structure:
+
+- **Catalog**: `semantic_medallion`
+- **Schemas**: `bronze`, `silver`, `gold`, `semantic`
+- **Tables**: 2 Bronze (claims, policies), 2 Silver quarantine, 10 Gold, 6 Semantic
+- **Permissions**: Schema-level grants with validation steps
+
+```bash
+# Import into your Databricks workspace and run as a notebook
+```
+
+### Databricks Workflow
+
+The [workflow definition](databricks/workflows/semantic_medallion_workflow.json) defines an 8-task DAG:
+
+```
+metadata_check → bronze_data + bronze_metadata → silver_quality
+    → gold_aggregations → semantic_layer → ai_context → quality_report
+```
+
+- **Schedule**: Monthly (1st of month, 6AM ET)
+- **Configurable parameters**: API URL, page size, catalog name, AI model
 
 ---
 
@@ -474,6 +564,8 @@ semantic_medallion/
 | **Operational** | Pipeline fails mid-run | Layer-level checkpointing; resume from last successful layer |
 | **Operational** | FEMA API rate limiting | Exponential backoff with configurable retry |
 | **Operational** | Concurrent reads/writes | Delta Lake ACID transactions |
+| **Operational** | Pipeline observability | JSON-structured logging with layer routing & correlation IDs |
+| **Operational** | Local vs Databricks runtime | Auto-detecting SparkSession manager with Delta Lake extensions |
 
 ---
 
@@ -498,7 +590,13 @@ While this implementation uses FEMA NFIP flood insurance data on Databricks, the
 
 ## 🤝 Contributing
 
-This is a proprietary solution architecture. For implementation in your organization, contact the Semantic Medallion team.
+This is a proprietary solution architecture. All contributions require:
+- All 116 tests passing (`python -m pytest tests/ -v`)
+- New Gold modules must include a `compute()` function with standard signature
+- New fields must have corresponding glossary entries in the Semantic Layer
+- Pipeline runner handlers must call real modules (no simulated/hardcoded logic)
+
+For implementation in your organization, contact the Semantic Medallion team.
 
 ---
 
@@ -522,6 +620,9 @@ Proprietary. All rights reserved.
 | Data Lineage (PROV) | ❌ | ⚠️ Limited | ✅ Full provenance triples |
 | SME Curation Workflow | ❌ | ❌ | ✅ Review/approve/reject queue |
 | Insurance Domain KPIs | ❌ | ❌ | ✅ Pre-built 7 KPIs |
+| Spark/Delta Lake Support | ⚠️ Partial | ❌ | ✅ Auto-detecting SparkSession + MERGE/OPTIMIZE/VACUUM |
+| Structured Logging | ❌ | ❌ | ✅ JSON-structured with layer routing & correlation IDs |
+| Comprehensive Test Suite | ❌ | ❌ | ✅ 116 tests across all 4 layers |
 
 ---
 

@@ -434,12 +434,19 @@ class OTTRTemplate:
                 definition="Dollar amount paid for structural damage..."
             )
         """
+        def _resolve(value: str) -> str:
+            """Resolve a pattern variable. Strips curly braces and looks up in kwargs."""
+            # If the value is a template variable like {business_term}, resolve it
+            if value.startswith("{") and value.endswith("}"):
+                var_name = value[1:-1]  # Strip curly braces
+                return str(kwargs.get(var_name, value))
+            return value
+
         result = []
         for subj_var, pred, obj_var, is_lit in self.pattern:
-            # Substitute variables
-            subject = kwargs.get(subj_var, subj_var)
-            predicate = kwargs.get(pred, pred) if pred in kwargs else pred
-            obj = kwargs.get(obj_var, obj_var) if obj_var in kwargs else obj_var
+            subject = _resolve(subj_var)
+            predicate = _resolve(pred)
+            obj = _resolve(obj_var)
 
             result.append(Triple(
                 subject=subject,

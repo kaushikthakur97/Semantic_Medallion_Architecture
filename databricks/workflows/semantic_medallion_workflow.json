@@ -1,0 +1,136 @@
+{
+  "name": "semantic_medallion_pipeline",
+  "description": "Semantic Medallion Architecture — End-to-end Bronze→Silver→Gold→Semantic→AI pipeline for NFIP flood insurance analytics",
+  "tags": {
+    "architecture": "semantic_medallion",
+    "domain": "insurance",
+    "source": "fema_openfema",
+    "w3c_standards": "rdf_dcat_skos_ottr_owl_prov"
+  },
+  "schedule": {
+    "quartz_cron_expression": "0 0 6 1 * ?",
+    "timezone_id": "America/New_York",
+    "pause_status": "UNPAUSED"
+  },
+  "max_concurrent_runs": 1,
+  "tasks": [
+    {
+      "task_key": "00_metadata_check",
+      "description": "Check FEMA source metadata for schema drift before ingestion",
+      "notebook_task": {
+        "notebook_path": "/Workspace/SemanticMedallion/01_metadata_drift_check",
+        "source": "WORKSPACE"
+      },
+      "timeout_seconds": 600,
+      "retry_on_timeout": false,
+      "max_retries": 2
+    },
+    {
+      "task_key": "01_bronze_data",
+      "description": "Ingest raw data from FEMA OpenFEMA API (4 datasets)",
+      "depends_on": [{"task_key": "00_metadata_check"}],
+      "notebook_task": {
+        "notebook_path": "/Workspace/SemanticMedallion/02_bronze_ingestion",
+        "source": "WORKSPACE"
+      },
+      "timeout_seconds": 3600,
+      "max_retries": 3,
+      "retry_on_timeout": true
+    },
+    {
+      "task_key": "02_bronze_metadata",
+      "description": "Ingest FEMA field metadata (Name, Title, Type, Description, IsSearchable)",
+      "depends_on": [{"task_key": "00_metadata_check"}],
+      "notebook_task": {
+        "notebook_path": "/Workspace/SemanticMedallion/03_bronze_field_metadata",
+        "source": "WORKSPACE"
+      },
+      "timeout_seconds": 600,
+      "max_retries": 2
+    },
+    {
+      "task_key": "03_silver_quality",
+      "description": "Run Silver quality pipeline on all datasets",
+      "depends_on": [
+        {"task_key": "01_bronze_data"},
+        {"task_key": "02_bronze_metadata"}
+      ],
+      "notebook_task": {
+        "notebook_path": "/Workspace/SemanticMedallion/04_silver_quality",
+        "source": "WORKSPACE"
+      },
+      "timeout_seconds": 3600,
+      "max_retries": 3,
+      "retry_on_timeout": true
+    },
+    {
+      "task_key": "04_gold_aggregations",
+      "description": "Compute all Gold layer business aggregates and KPIs",
+      "depends_on": [{"task_key": "03_silver_quality"}],
+      "notebook_task": {
+        "notebook_path": "/Workspace/SemanticMedallion/05_gold_aggregations",
+        "source": "WORKSPACE"
+      },
+      "timeout_seconds": 3600,
+      "max_retries": 2
+    },
+    {
+      "task_key": "05_semantic_layer",
+      "description": "Build RDF knowledge graph, SKOS concepts, DCAT catalog, OTTR templates",
+      "depends_on": [
+        {"task_key": "04_gold_aggregations"},
+        {"task_key": "02_bronze_metadata"}
+      ],
+      "notebook_task": {
+        "notebook_path": "/Workspace/SemanticMedallion/06_semantic_catalog",
+        "source": "WORKSPACE"
+      },
+      "timeout_seconds": 1800,
+      "max_retries": 2
+    },
+    {
+      "task_key": "06_ai_context",
+      "description": "Build compressed AI context from semantic layer for LLM injection",
+      "depends_on": [{"task_key": "05_semantic_layer"}],
+      "notebook_task": {
+        "notebook_path": "/Workspace/SemanticMedallion/07_ai_context_builder",
+        "source": "WORKSPACE"
+      },
+      "timeout_seconds": 600,
+      "max_retries": 2
+    },
+    {
+      "task_key": "07_quality_report",
+      "description": "Generate cross-layer data quality dashboard and refresh SLA report",
+      "depends_on": [{"task_key": "06_ai_context"}],
+      "notebook_task": {
+        "notebook_path": "/Workspace/SemanticMedallion/08_quality_dashboard",
+        "source": "WORKSPACE"
+      },
+      "timeout_seconds": 600,
+      "max_retries": 1
+    }
+  ],
+  "email_notifications": {
+    "on_failure": [],
+    "no_alert_for_skipped_runs": false
+  },
+  "parameters": [
+    {
+      "name": "fema_api_base_url",
+      "default": "https://www.fema.gov/api/open"
+    },
+    {
+      "name": "page_size",
+      "default": "1000"
+    },
+    {
+      "name": "unity_catalog_name",
+      "default": "semantic_medallion"
+    },
+    {
+      "name": "ai_model",
+      "default": "claude-sonnet-4-6"
+    }
+  ]
+}
