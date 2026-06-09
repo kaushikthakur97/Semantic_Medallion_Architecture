@@ -212,6 +212,78 @@ class IRIConfig:
     schema_org: str = "https://schema.org/"
 
 # ---------------------------------------------------------------------------
+# maplib / Semantic Knowledge Space Configuration
+# ---------------------------------------------------------------------------
+@dataclass
+class MaplibConfig:
+    """Configuration for the maplib RDF knowledge graph engine.
+
+    maplib is a Rust-backed, Apache Arrow-native RDF engine that maps
+    DataFrames→RDF via OTTR templates. It bundles SPARQL, SHACL, and
+    Turtle/JSON-LD serialization into a single compact library.
+
+    Features:
+      - OTTR template expansion (DataFrame → RDF triples)
+      - Built-in SPARQL engine (Oxigraph/Rust, 47-182× faster than alternatives)
+      - Native Parquet export (for Unity Catalog Volumes)
+      - Automatic SHACL validation (enterprise tier)
+    """
+    # OTTR template configuration
+    template_count: int = 5  # Number of standard OTTR templates
+
+    # Export formats
+    export_formats: List[str] = field(default_factory=lambda: [
+        "turtle", "json-ld", "ntriples", "parquet",
+    ])
+
+    # SPARQL query defaults
+    sparql_max_rows: int = 10000
+
+    # SHACL validation (enterprise tier via pyshacl)
+    shacl_enabled: bool = True
+
+    # Auto-generated namespace
+    namespace_base: str = "https://semanticmedallion.dev/"
+
+
+# ---------------------------------------------------------------------------
+# Databricks Agent Configuration
+# ---------------------------------------------------------------------------
+@dataclass
+class AgentConfig:
+    """Configuration for the Databricks Compound AI Agent.
+
+    The Semantic Medallion Agent bridges natural language to the
+    Semantic Knowledge Space (SKS) and Gold layer tables.
+
+    It uses Unity Catalog functions as tools to:
+      - Look up business glossary terms
+      - Retrieve KPI formulas (SQL)
+      - Resolve coded values
+      - Find join paths between tables
+    """
+    agent_name: str = "semantic_medallion_agent"
+    model: str = "databricks-claude-sonnet-4"
+    temperature: float = 0.1
+    max_tokens: int = 4096
+    max_iterations: int = 10
+
+    # Tool access
+    enabled_tools: List[str] = field(default_factory=lambda: [
+        "lookup_glossary",
+        "get_metric_formula",
+        "resolve_code",
+        "find_join_path",
+        "list_datasets",
+        "validate_sql_against_semantics",
+        "get_semantic_context",
+    ])
+
+    # SQL Warehouse for query execution
+    sql_warehouse_id: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
 # AI / LLM Configuration
 # ---------------------------------------------------------------------------
 @dataclass
@@ -275,6 +347,8 @@ class GlobalConfig:
     spark: SparkConfig = field(default_factory=SparkConfig)
     catalog: CatalogConfig = field(default_factory=CatalogConfig)
     iri: IRIConfig = field(default_factory=IRIConfig)
+    maplib: MaplibConfig = field(default_factory=MaplibConfig)
+    agent: AgentConfig = field(default_factory=AgentConfig)
     ai: AIConfig = field(default_factory=AIConfig)
     business: BusinessConfig = field(default_factory=BusinessConfig)
     run_mode: str = RUN_MODE
@@ -317,7 +391,8 @@ config = GlobalConfig()
 __all__ = [
     "config",
     "DatabricksConfig", "FemaAPIConfig", "SparkConfig",
-    "CatalogConfig", "IRIConfig", "AIConfig", "BusinessConfig",
+    "CatalogConfig", "IRIConfig", "MaplibConfig", "AgentConfig",
+    "AIConfig", "BusinessConfig",
     "DATABRICKS_HOST", "DATABRICKS_TOKEN", "IS_DATABRICKS", "IS_LOCAL",
 ]
 

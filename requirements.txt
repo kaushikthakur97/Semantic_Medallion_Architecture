@@ -1,11 +1,17 @@
 # =============================================================================
-# Semantic Medallion Architecture — Python Dependencies
+# Semantic Medallion Architecture — Python Dependencies (v2.0)
 # =============================================================================
+#
+# v2.0 replaces rdflib+owlrl with maplib — a single Rust-backed library
+# that bundles OTTR mapping, SPARQL, SHACL, and Turtle/JSON-LD serialization.
+# Fewer dependencies, 47-182× faster, compact code.
+
 # Core data processing
 pyspark>=3.5.0,<4.0.0
 delta-spark>=3.1.0
 pandas>=2.0.0
-pyarrow>=14.0.0
+polars>=1.0.0
+pyarrow>=23.0.0
 
 # API & HTTP
 requests>=2.31.0
@@ -15,18 +21,21 @@ httpx>=0.25.0
 databricks-sdk>=0.30.0
 databricks-connect>=14.0.0
 
-# Semantic web standards (RDF, OWL, DCAT, SKOS)
-rdflib>=7.0.0
-owlrl>=6.0.0
+# Semantic Knowledge Space (SKS) — maplib replaces rdflib, owlrl, SPARQLWrapper
+# All-in-one: OTTR templates, SPARQL engine, SHACL, Turtle/JSON-LD, Parquet export
+maplib>=0.20.0
+
+# SHACL validation (supplementary to maplib’s built-in SHACL)
 pyshacl>=0.25.0
 
 # Data quality & validation
 great-expectations>=0.18.0
 pydantic>=2.0.0
 
-# AI / LLM integration
+# AI / LLM integration — Databricks AI Functions + Agents
 openai>=1.0.0
 anthropic>=0.30.0
+databricks-agents>=0.1.0
 
 # Rich terminal output
 rich>=13.0.0

@@ -1,0 +1,233 @@
+# =============================================================================
+# DATABRICKS ASSET BUNDLE — Semantic Medallion Architecture
+# =============================================================================
+#
+# Deploy the entire Semantic Medallion Architecture to a Databricks workspace
+# with a single command:
+#
+#   databricks bundle deploy
+#   databricks bundle run semantic_medallion_pipeline
+#
+# Resources deployed:
+#   - Unity Catalog schemas (bronze, silver, gold, semantic)
+#   - Delta Live Tables pipeline (Bronze → Silver → Gold)
+#   - Databricks Workflow (8-task DAG with error handling)
+#   - AI Agent with Unity Catalog function tools
+#   - Notebooks for interactive exploration
+#
+# Prerequisites:
+#   - Databricks CLI (databricks) installed and configured
+#   - Unity Catalog enabled on workspace
+#   - PAT token with CREATE CATALOG, CREATE SCHEMA, CREATE TABLE permissions
+#
+# References:
+#   - Asset Bundles: https://docs.databricks.com/en/dev-tools/bundles/index.html
+#   - DLT: https://docs.databricks.com/en/delta-live-tables/index.html
+#   - Workflows: https://docs.databricks.com/en/workflows/index.html
+# =============================================================================
+
+bundle:
+  name: semantic_medallion
+  description: "Semantic Medallion Architecture — W3C Semantic Web-native Data Lakehouse"
+
+# ---------------------------------------------------------------------------
+# WORKSPACE CONFIGURATION
+# ---------------------------------------------------------------------------
+
+workspace:
+  host: ${env.DATABRICKS_HOST}
+  root_path: /Workspace/SemanticMedallion
+
+# ---------------------------------------------------------------------------
+# RESOURCES
+# ---------------------------------------------------------------------------
+
+resources:
+
+  # =========================================================================
+  # UNITY CATALOG + SCHEMAS
+  # =========================================================================
+  schemas:
+    bronze:
+      catalog_name: semantic_medallion
+      name: bronze
+      comment: "Raw ingested data from FEMA OpenFEMA API — immutable, append-only"
+      properties:
+        owner: data_engineers
+
+    silver:
+      catalog_name: semantic_medallion
+      name: silver
+      comment: "Cleaned, validated, deduplicated data — quarantine tables for rejects"
+      properties:
+        owner: data_engineers
+
+    gold:
+      catalog_name: semantic_medallion
+      name: gold
+      comment: "Business-ready aggregates, KPIs, risk scores — star schemas for AI queries"
+      properties:
+        owner: analytics_team
+
+    semantic:
+      catalog_name: semantic_medallion
+      name: semantic
+      comment: "RDF knowledge graph, business glossary, metric definitions, DCAT catalog"
+      properties:
+        owner: ai_team
+
+  # =========================================================================
+  # DELTA LIVE TABLES PIPELINE
+  # =========================================================================
+  pipelines:
+    semantic_medallion_dlt:
+      name: semantic_medallion_gold_pipeline
+      description: "DLT pipeline for Bronze→Silver→Gold with auto-compaction and Change Data Feed"
+      target: semantic_medallion
+      continuous: false
+      development: true
+      photon: true
+      channel: CURRENT
+      edition: ADVANCED
+      catalog: semantic_medallion
+
+      libraries:
+        - notebook:
+            path: /Workspace/SemanticMedallion/notebooks/00_setup_unity_catalog
+        - file:
+            path: gold/dlt_gold_pipeline.py
+
+      configuration:
+        fema_api_base_url: "https://www.fema.gov/api/open"
+        page_size: "1000"
+        enable_auto_compact: "true"
+        enable_change_data_feed: "true"
+
+      cluster:
+        label: default
+        autoscale:
+          min_workers: 1
+          max_workers: 4
+        node_type_id: Standard_DS3_v2
+        driver_node_type_id: Standard_DS3_v2
+        spark_version: "15.4.x-scala2.12"
+        spark_conf:
+          spark.databricks.delta.optimizeWrite.enabled: "true"
+          spark.databricks.delta.autoCompact.enabled: "true"
+          spark.databricks.delta.properties.defaults.enableChangeDataFeed: "true"
+
+  # =========================================================================
+  # DATABRICKS WORKFLOW (8-task DAG)
+  # =========================================================================
+  jobs:
+    semantic_medallion_workflow:
+      name: semantic_medallion_pipeline
+      description: "End-to-end Semantic Medallion pipeline — Bronze→Silver→Gold→Semantic→AI"
+
+      schedule:
+        quartz_cron_expression: "0 0 6 1 * ?"
+        timezone_id: America/New_York
+        pause_status: UNPAUSED
+
+      max_concurrent_runs: 1
+
+      tasks:
+        - task_key: 00_metadata_check
+          description: "Check FEMA source metadata for schema drift before ingestion"
+          notebook_task:
+            notebook_path: /Workspace/SemanticMedallion/notebooks/01_metadata_drift_check
+          timeout_seconds: 600
+          max_retries: 2
+
+        - task_key: 01_bronze_ingestion
+          description: "Ingest raw data from FEMA OpenFEMA API into Bronze Delta tables"
+          depends_on:
+            - task_key: 00_metadata_check
+          notebook_task:
+            notebook_path: /Workspace/SemanticMedallion/notebooks/02_bronze_ingestion
+          timeout_seconds: 3600
+          max_retries: 3
+          retry_on_timeout: true
+
+        - task_key: 02_silver_quality
+          description: "Run Silver quality pipeline with domain validation and deduplication"
+          depends_on:
+            - task_key: 01_bronze_ingestion
+          notebook_task:
+            notebook_path: /Workspace/SemanticMedallion/notebooks/03_silver_quality
+          timeout_seconds: 3600
+          max_retries: 3
+          retry_on_timeout: true
+
+        - task_key: 03_gold_aggregations
+          description: "Compute all 10 Gold layer business aggregates and KPIs"
+          depends_on:
+            - task_key: 02_silver_quality
+          dbt_task:
+            pipeline_id: semantic_medallion_gold_pipeline
+          timeout_seconds: 3600
+          max_retries: 2
+
+        - task_key: 04_semantic_knowledge_space
+          description: "Build RDF knowledge graph with maplib (OTTR templates, SKOS, DCAT)"
+          depends_on:
+            - task_key: 03_gold_aggregations
+          notebook_task:
+            notebook_path: /Workspace/SemanticMedallion/notebooks/04_semantic_knowledge_space
+          timeout_seconds: 1800
+          max_retries: 2
+
+        - task_key: 05_ai_context
+          description: "Build compressed AI context from semantic layer for agent injection"
+          depends_on:
+            - task_key: 04_semantic_knowledge_space
+          notebook_task:
+            notebook_path: /Workspace/SemanticMedallion/notebooks/05_ai_context_builder
+          timeout_seconds: 600
+          max_retries: 2
+
+        - task_key: 06_quality_report
+          description: "Generate cross-layer data quality dashboard with SHACL validation"
+          depends_on:
+            - task_key: 05_ai_context
+          notebook_task:
+            notebook_path: /Workspace/SemanticMedallion/notebooks/06_quality_dashboard
+          timeout_seconds: 600
+          max_retries: 1
+
+      parameters:
+        - name: fema_api_base_url
+          default: "https://www.fema.gov/api/open"
+        - name: page_size
+          default: "1000"
+        - name: unity_catalog_name
+          default: "semantic_medallion"
+        - name: ai_model
+          default: "databricks-claude-sonnet-4"
+
+  # =========================================================================
+  # NOTEBOOKS
+  # =========================================================================
+  notebooks:
+    setup_unity_catalog:
+      path: databricks/notebooks/00_setup_unity_catalog.py
+      target_path: /Workspace/SemanticMedallion/notebooks/00_setup_unity_catalog
+
+# ---------------------------------------------------------------------------
+# TARGETS
+# ---------------------------------------------------------------------------
+
+targets:
+  dev:
+    workspace:
+      host: ${env.DATABRICKS_HOST}
+    default: true
+
+  prod:
+    workspace:
+      host: ${env.DATABRICKS_HOST}
+    resources:
+      pipelines:
+        semantic_medallion_dlt:
+          development: false
+          continuous: false
