@@ -1,0 +1,330 @@
+"""
+=============================================================================
+Semantic Medallion Architecture — Central Configuration
+=============================================================================
+
+This module is the SINGLE SOURCE OF TRUTH for all configuration in the
+Semantic Medallion Architecture. It reads from environment variables
+(.env file) and provides structured configuration objects for every layer.
+
+Principles:
+  1. No hardcoded values anywhere in the codebase — everything flows from here.
+  2. Environment-specific config (dev/staging/prod) via env variables.
+  3. Databricks and local mode both supported with automatic detection.
+
+Semantic Web Standards Used:
+  - DCAT (Data Catalog Vocabulary): W3C standard for describing data catalogs.
+    Used to model our Gold tables as dcat:Dataset entities with rich metadata.
+  - RDF (Resource Description Framework): W3C standard for representing
+    semantic relationships as subject-predicate-object triples. Used in our
+    semantic layer to formally define entity relationships.
+  - SKOS (Simple Knowledge Organization System): W3C standard for knowledge
+    organization. Used for our business glossary taxonomy.
+  - IRI (Internationalized Resource Identifiers): Unique, globally-scoped
+    identifiers for every semantic entity per W3C Linked Data principles.
+=============================================================================
+"""
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+from dataclasses import dataclass, field
+from typing import Optional, Dict, List, Literal
+
+# ---------------------------------------------------------------------------
+# Environment Loading
+# ---------------------------------------------------------------------------
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+if ENV_FILE.exists():
+    load_dotenv(ENV_FILE)
+
+# Read the .env file manually (dotenv may not parse our 2-line format correctly)
+with open(ENV_FILE, "r") as f:
+    env_lines = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+
+# Line 1: Databricks workspace URL (with /?o=... workspace ID)
+# Line 2: PAT token
+_raw_databricks_url = env_lines[0] if len(env_lines) > 0 else ""
+DATABRICKS_TOKEN = env_lines[1] if len(env_lines) > 1 else os.getenv("DATABRICKS_TOKEN", "")
+
+# Parse the Databricks URL
+if "?" in _raw_databricks_url:
+    DATABRICKS_HOST = _raw_databricks_url.split("?")[0].rstrip("/")
+    DATABRICKS_WORKSPACE_ID = _raw_databricks_url.split("o=")[-1] if "o=" in _raw_databricks_url else ""
+else:
+    DATABRICKS_HOST = _raw_databricks_url.rstrip("/")
+    DATABRICKS_WORKSPACE_ID = ""
+
+# ---------------------------------------------------------------------------
+# Execution Mode Detection
+# ---------------------------------------------------------------------------
+IS_DATABRICKS = "DATABRICKS_RUNTIME_VERSION" in os.environ
+IS_LOCAL = not IS_DATABRICKS
+RUN_MODE: Literal["local", "databricks"] = "databricks" if IS_DATABRICKS else "local"
+
+# ---------------------------------------------------------------------------
+# Project Paths
+# ---------------------------------------------------------------------------
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = PROJECT_ROOT / "data"
+DOCS_DIR = PROJECT_ROOT / "docs"
+DOWNLOADED_DOCS_DIR = DOCS_DIR / "downloaded"
+BRONZE_DIR = DATA_DIR / "bronze"
+SILVER_DIR = DATA_DIR / "silver"
+GOLD_DIR = DATA_DIR / "gold"
+SEMANTIC_DIR = DATA_DIR / "semantic"
+
+# ---------------------------------------------------------------------------
+# Databricks Configuration (used when RUN_MODE == "databricks")
+# ---------------------------------------------------------------------------
+@dataclass
+class DatabricksConfig:
+    """Connection and workspace configuration for Databricks."""
+    host: str = DATABRICKS_HOST
+    token: str = DATABRICKS_TOKEN
+    workspace_id: str = DATABRICKS_WORKSPACE_ID
+    http_path: str = f"/sql/1.0/warehouses/{os.getenv('DATABRICKS_WAREHOUSE_ID', '')}"  # set if using SQL warehouse
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.host and self.token)
+
+    @property
+    def unity_catalog_name(self) -> str:
+        """Default UC catalog for the Semantic Medallion."""
+        return "semantic_medallion"
+
+# ---------------------------------------------------------------------------
+# FEMA OpenFEMA API Configuration
+# ---------------------------------------------------------------------------
+@dataclass
+class FemaAPIConfig:
+    """Configuration for FEMA OpenFEMA data ingestion."""
+    base_url: str = "https://www.fema.gov/api/open"
+
+    # Dataset endpoints
+    datasets: Dict[str, str] = field(default_factory=lambda: {
+        "claims":       "/v2/FimaNfipClaims",
+        "policies":     "/v2/FimaNfipPolicies",
+        "multi_loss":   "/v1/NfipMultipleLossProperties",
+        "communities":  "/v1/NfipCommunityStatusBook",
+    })
+
+    # Pagination
+    page_size: int = 1000  # $top parameter
+    max_retries: int = 5
+    backoff_factor: float = 2.0  # Exponential backoff multiplier
+    timeout_seconds: int = 120
+
+# ---------------------------------------------------------------------------
+# Delta Lake / Spark Configuration
+# ---------------------------------------------------------------------------
+@dataclass
+class SparkConfig:
+    """Spark session configuration for Delta Lake operations."""
+    app_name: str = "SemanticMedallionArchitecture"
+    master: str = "local[*]"  # local mode; Databricks overrides this
+
+    # Delta Lake settings
+    delta_checkpoint_interval: int = 10
+    delta_auto_optimize: bool = True
+    delta_auto_compact: bool = True
+
+    # Shuffle partitions (tune based on data size)
+    shuffle_partitions: int = 8
+
+# ---------------------------------------------------------------------------
+# Catalog / Schema Names (Unity Catalog convention)
+# ---------------------------------------------------------------------------
+@dataclass
+class CatalogConfig:
+    """Unity Catalog schema organization.
+
+    Following Databricks best practices: separate catalogs per layer,
+    schemas per domain within each catalog.
+    """
+    catalog_name: str = "semantic_medallion"
+
+    # Layer schemas
+    bronze_schema: str = "bronze"
+    silver_schema: str = "silver"
+    gold_schema: str = "gold"
+    semantic_schema: str = "semantic"
+
+    # Table naming convention: {catalog}.{schema}.{table_name}
+    @property
+    def bronze_prefix(self) -> str:
+        return f"{self.catalog_name}.{self.bronze_schema}"
+
+    @property
+    def silver_prefix(self) -> str:
+        return f"{self.catalog_name}.{self.silver_schema}"
+
+    @property
+    def gold_prefix(self) -> str:
+        return f"{self.catalog_name}.{self.gold_schema}"
+
+    @property
+    def semantic_prefix(self) -> str:
+        return f"{self.catalog_name}.{self.semantic_schema}"
+
+# ---------------------------------------------------------------------------
+# IRI Namespace Configuration (W3C Semantic Web Standards)
+# ---------------------------------------------------------------------------
+@dataclass
+class IRIConfig:
+    """IRI (Internationalized Resource Identifier) namespaces.
+
+    Following W3C Linked Data principles, every semantic entity in our
+    architecture is identified by a globally unique IRI. This ensures:
+      - Unambiguous machine-readable identification
+      - Interoperability with enterprise knowledge graphs
+      - RDF-compliant metadata that can be queried via SPARQL
+
+    Namespace structure:
+      sm:   Semantic Medallion core vocabulary
+      sm-g: Glossary entries
+      sm-m: Metric definitions
+      sm-r: Entity relationships
+      sm-d: Gold-layer data products (DCAT datasets)
+      sm-c: Code lists / controlled vocabularies (SKOS)
+    """
+    base: str = "https://semanticmedallion.dev/ns#"
+
+    # Sub-namespaces
+    glossary: str = "https://semanticmedallion.dev/glossary/"
+    metrics: str = "https://semanticmedallion.dev/metrics/"
+    relationships: str = "https://semanticmedallion.dev/relationships/"
+    datasets: str = "https://semanticmedallion.dev/datasets/"
+    codes: str = "https://semanticmedallion.dev/codes/"
+    templates: str = "https://semanticmedallion.dev/ottr/"
+
+    # Standard external namespaces used
+    dcat: str = "http://www.w3.org/ns/dcat#"
+    dct: str = "http://purl.org/dc/terms/"
+    skos: str = "http://www.w3.org/2004/02/skos/core#"
+    rdf: str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    rdfs: str = "http://www.w3.org/2000/01/rdf-schema#"
+    owl: str = "http://www.w3.org/2002/07/owl#"
+    xsd: str = "http://www.w3.org/2001/XMLSchema#"
+    prov: str = "http://www.w3.org/ns/prov#"
+    foaf: str = "http://xmlns.com/foaf/0.1/"
+    schema_org: str = "https://schema.org/"
+
+# ---------------------------------------------------------------------------
+# AI / LLM Configuration
+# ---------------------------------------------------------------------------
+@dataclass
+class AIConfig:
+    """Configuration for the AI Query Interface."""
+    model: str = "claude-sonnet-4-6"  # Default model for SQL generation
+    max_context_tokens: int = 8000     # Max tokens for semantic context injection
+    temperature: float = 0.0           # Deterministic SQL generation
+    max_retries: int = 3
+
+    # Pre-built report templates (guaranteed accuracy queries)
+    report_template_count: int = 20
+
+# ---------------------------------------------------------------------------
+# Business Domain Configuration
+# ---------------------------------------------------------------------------
+@dataclass
+class BusinessConfig:
+    """Insurance domain-specific configuration."""
+    firm_name: str = "Insurance Analytics Firm"
+    primary_line: str = "Flood Insurance"
+
+    # NFIP program start date (earliest valid date)
+    nfip_program_start: str = "1978-01-01"
+
+    # CRS (Community Rating System) discount tiers
+    # Class → (SFHA discount %, Non-SFHA discount %)
+    crs_discount_tiers: Dict[int, tuple] = field(default_factory=lambda: {
+        1:  (45, 10), 2:  (40, 10), 3:  (35, 10), 4:  (30, 10),
+        5:  (25, 10), 6:  (20, 10), 7:  (15, 5),  8:  (10, 5),
+        9:  (5,  5),  10: (0,  0),
+    })
+
+    # Flood zone risk hierarchy (for risk scoring)
+    # Higher score = higher risk
+    flood_zone_risk_scores: Dict[str, int] = field(default_factory=lambda: {
+        "VE": 100, "V": 100, "V1": 100, "V2": 100, "V30": 100,
+        "AE": 80,  "A": 80,  "A1": 80,  "A30": 80,
+        "AH": 70,  "AO": 70, "A99": 50,
+        "AR": 40,  "AR/AE": 40, "AR/AH": 40, "AR/AO": 40,
+        "D": 20,   "X": 10,  "B": 10,  "C": 10,
+    })
+
+    # Building occupancy risk weights (for risk scoring)
+    occupancy_risk_weights: Dict[int, float] = field(default_factory=lambda: {
+        1: 0.8,   # Single family
+        2: 1.0,   # 2-4 units
+        3: 1.2,   # 5+ units
+        4: 1.5,   # Non-residential
+        6: 1.3,   # Non-res business
+    })
+
+# ---------------------------------------------------------------------------
+# Global Configuration Singleton
+# ---------------------------------------------------------------------------
+@dataclass
+class GlobalConfig:
+    """Aggregated configuration — single access point for all settings."""
+    databricks: DatabricksConfig = field(default_factory=DatabricksConfig)
+    fema: FemaAPIConfig = field(default_factory=FemaAPIConfig)
+    spark: SparkConfig = field(default_factory=SparkConfig)
+    catalog: CatalogConfig = field(default_factory=CatalogConfig)
+    iri: IRIConfig = field(default_factory=IRIConfig)
+    ai: AIConfig = field(default_factory=AIConfig)
+    business: BusinessConfig = field(default_factory=BusinessConfig)
+    run_mode: str = RUN_MODE
+
+    # Paths (set at module level, exposed here for convenience)
+    @property
+    def DATA_DIR(self) -> Path:
+        return PROJECT_ROOT / "data"
+    @property
+    def BRONZE_DIR(self) -> Path:
+        return self.DATA_DIR / "bronze"
+    @property
+    def SILVER_DIR(self) -> Path:
+        return self.DATA_DIR / "silver"
+    @property
+    def GOLD_DIR(self) -> Path:
+        return self.DATA_DIR / "gold"
+    @property
+    def SEMANTIC_DIR(self) -> Path:
+        return self.DATA_DIR / "semantic"
+    @property
+    def DOCS_DIR(self) -> Path:
+        return PROJECT_ROOT / "docs"
+
+    def __post_init__(self):
+        """Validate configuration on initialization."""
+        if self.run_mode == "databricks" and not self.databricks.is_configured:
+            raise ValueError(
+                "Databricks mode requires DATABRICKS_HOST and DATABRICKS_TOKEN. "
+                "Ensure .env file is configured correctly."
+            )
+
+
+# Singleton instance — import this everywhere
+config = GlobalConfig()
+
+# ---------------------------------------------------------------------------
+# Convenience exports
+# ---------------------------------------------------------------------------
+__all__ = [
+    "config",
+    "DatabricksConfig", "FemaAPIConfig", "SparkConfig",
+    "CatalogConfig", "IRIConfig", "AIConfig", "BusinessConfig",
+    "DATABRICKS_HOST", "DATABRICKS_TOKEN", "IS_DATABRICKS", "IS_LOCAL",
+]
+
+# Print config summary on import (helpful for debugging)
+if __name__ == "__main__":
+    print(f"Run Mode:     {RUN_MODE}")
+    print(f"Databricks:   {DATABRICKS_HOST} (configured: {config.databricks.is_configured})")
+    print(f"FEMA API:     {config.fema.base_url}")
+    print(f"IRI Base:     {config.iri.base}")
+    print(f"AI Model:     {config.ai.model}")
