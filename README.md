@@ -556,21 +556,705 @@ pytest tests/ --cov=semantic --cov=ai_interface --cov-report=html
 
 ---
 
-## Extending to Other Domains
+## Domain Onboarding Guide — From Zero to Semantic Medallion
 
-The framework is domain-agnostic by design. To adapt for a new domain:
+This guide walks through the **thought process, artifacts, and automation boundaries** for onboarding a new business domain onto the Semantic Medallion Architecture. Whether you're bringing healthcare claims, manufacturing IoT data, supply chain logistics, or financial trades — the framework is domain-agnostic, but **the quality of the semantic layer depends on the quality of the business knowledge you feed it**.
 
-1. **Update `config/code_mappings.py`**: Replace FEMA flood zone mappings with your domain's code dictionaries (e.g., ICD-10 codes for healthcare, NAICS for manufacturing).
+> **Key principle**: The code (OTTR templates, maplib engine, SPARQL queries, SHACL shapes, Agent tools) stays unchanged across domains. What changes is the **business knowledge** you inject. This guide helps you gather and structure that knowledge efficiently.
 
-2. **Update Gold table definitions**: Replace the 10 NFIP-specific Gold tables in `gold/dlt_gold_pipeline.py` with your domain's aggregation logic. Uses the Lakeflow DP API (`@dp.materialized_view()`).
+---
 
-3. **Update metrics catalog**: Replace NFIP KPIs in `semantic/knowledge_graph_builder.py`'s `METRICS_CATALOG` with your domain's metrics.
+### Onboarding Flow — The Big Picture
 
-4. **Update glossary**: Replace the 15 NFIP glossary entries with your domain's business terminology.
+```
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│                         DOMAIN ONBOARDING LIFECYCLE                                   │
+│                                                                                       │
+│  ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐
+│  │ PHASE 0  │    │ PHASE 1  │    │ PHASE 2  │    │ PHASE 3  │    │ PHASE 4  │    │ PHASE 5  │
+│  │ DISCOVER │───▶│ HARVEST  │───▶│   MAP    │───▶│  DEFINE  │───▶│  BUILD   │───▶│ VALIDATE │
+│  │          │    │          │    │          │    │          │    │          │    │ & DEPLOY │
+│  └──────────┘    └──────────┘    └──────────┘    └──────────┘    └──────────┘    └──────────┘
+│       │              │              │              │              │              │
+│       ▼              ▼              ▼              ▼              ▼              ▼
+│  ┌─────────┐   ┌─────────┐   ┌─────────┐   ┌─────────┐   ┌─────────┐   ┌─────────┐
+│  │What data│   │Gather   │   │Map codes│   │Define   │   │Generate │   │SHACL    │
+│  │exists?  │   │field    │   │to biz   │   │KPIs with│   │OTTR     │   │validate │
+│  │Who owns │   │metadata │   │meanings │   │SQL      │   │templates│   │Run tests│
+│  │it?      │   │from     │   │         │   │formulas │   │Build RDF│   │Agent QA │
+│  │What     │   │Collibra/│   │         │   │         │   │graph    │   │Deploy   │
+│  │questions│   │Alation  │   │         │   │         │   │         │   │bundle   │
+│  │matter?  │   │         │   │         │   │         │   │         │   │         │
+│  └─────────┘   └─────────┘   └─────────┘   └─────────┘   └─────────┘   └─────────┘
+│                                                                                       │
+│  ╔═══════════════════════════════════════════════════════════════════════════════════╗
+│  ║  LEGEND:  🧑 = Manual (SME required)   🤖 = Automated (tooling)   📋 = Import    ║
+│  ╚═══════════════════════════════════════════════════════════════════════════════════╝
+└─────────────────────────────────────────────────────────────────────────────────────┘
+```
 
-5. **Redeploy**: `databricks bundle deploy`
+---
 
-The OTTR templates, maplib engine, SPARQL query library, SHACL shapes, and Agent tools **remain unchanged** -- they work with any domain's data.
+### Phase 0: Domain Discovery — "What Are We Even Modeling?"
+
+**Goal**: Understand the business domain before touching any code.
+
+```
+🧑 MANUAL — Business Stakeholder Workshop (2-4 hours)
+│
+├── Q1: What business questions do users ask that currently take hours/days to answer?
+│       → These become your Gold table aggregations and Agent query patterns
+│
+├── Q2: What are the source systems? (ERP, CRM, IoT, vendor APIs, data warehouse)
+│       → These become your Bronze ingestion endpoints
+│
+├── Q3: What coded/encoded fields exist? (status codes, category IDs, type enums)
+│       → These become your SKOS ConceptSchemes in config/code_mappings.py
+│       → Example: "order_status has values 1,2,3,4,5. What do they mean?"
+│
+├── Q4: What KPIs does the business actually track? (not data team metrics — BUSINESS metrics)
+│       → These become sm:Metric instances with SQL formulas
+│       → Ask: "If you could only see 10 numbers every morning, what would they be?"
+│
+├── Q5: What do people argue about? ("Is churn counted at cancellation or non-renewal?")
+│       → These become glossary definitions that settle debates definitively
+│
+├── Q6: Is there an existing data catalog? (Collibra, Alation, Atlan, DataHub, Purview)
+│       → This determines Phase 1 approach — import vs build-from-scratch
+│
+└── OUTPUT: 1-page Domain Brief with: data sources, top 10 questions, top 10 KPIs,
+           code fields needing mapping, catalog inventory
+```
+
+**What you produce from Phase 0**:
+
+| Artifact | Format | Owner | Example |
+|---|---|---|---|
+| Domain Brief | 1-pager doc | Business lead + Data lead | "Claims domain: FEMA NFIP data, 4 source tables, 10 KPIs, 5 coded fields" |
+| Question Catalog | Spreadsheet | Business users | "What is the loss ratio by state and flood zone over the last 5 years?" |
+| Source System Inventory | Spreadsheet | Data engineers | "FEMA API → bronze_nfip_claims, Oracle DB → bronze_policy_admin" |
+| KPI Dictionary (draft) | Spreadsheet | Business analysts | "Loss Ratio = Claims Paid / Premiums. Owner: Actuarial." |
+| Catalog Assessment | Checklist | Data governance | "Collibra: YES (field descriptions + glossary). Alation: NO." |
+
+---
+
+### Phase 1: Metadata Harvesting — "What Does Each Field Mean?"
+
+**Goal**: Gather every piece of metadata about your data — field descriptions, valid values, business rules, lineage. This is where **Collibra, Alation, and other catalogs** become critical input.
+
+#### The Metadata Landscape
+
+```
+                    ┌──────────────────────────────────────────────┐
+                    │         METADATA SOURCES (Phase 1)            │
+                    │                                               │
+   🧑 Manual ──────┤  • SME interviews ("What does this column     │
+                    │    actually track?")                          │
+                    │  • Spreadsheet-based field inventories        │
+                    │  • Tribal knowledge documentation             │
+                    │                                               │
+   📋 Import ──────┤  • Collibra Business Glossary → SKOS glossary  │
+                    │  • Alation field descriptions → DCAT metadata │
+                    │  • Atlan column-level lineage → provenance    │
+                    │  • DataHub tags → SKOS altLabels              │
+                    │  • Purview classifications → concept schemes  │
+                    │  • Excel/CSV data dictionaries → code maps    │
+                    │  • JSON/YAML schema registries → validation   │
+                    │                                               │
+   🤖 Automated ───┤  • Spark schema inference (column names, types)│
+                    │  • Profile: null %, distinct count, min/max   │
+                    │  • FK detection via column name similarity     │
+                    │  • Pattern detection (regex on coded values)  │
+                    └──────────────────────────────────────────────┘
+```
+
+#### Collibra / Alation Integration Pattern
+
+If your organization uses a data catalog, **do not recreate metadata manually**. Import it:
+
+```python
+# === PATTERN: Collibra Glossary → SKS Glossary ===
+# Collibra exports business terms via REST API. Map to SKOS Concepts.
+
+# Step 1: Fetch from Collibra
+# GET /rest/2.0/businessTerms?domainId=claims-domain
+collibra_terms = fetch_collibra_glossary(domain="Claims Domain")
+
+# Step 2: Transform to SKS glossary format
+# Collibra term → SKOS Concept
+for term in collibra_terms:
+    sks_glossary_entry = {
+        "pref_label": term.display_name,         # "Loss Ratio"
+        "definition": term.description,          # "Ratio of claims paid..."
+        "alt_labels": term.synonyms,             # ["LR", "claims ratio"]
+        "concept_scheme": "Business Glossary",
+        "source": f"Collibra:{term.asset_id}",   # Provenance!
+    }
+
+# === PATTERN: Alation Field Descriptions → DCAT Metadata ===
+# Alation provides column-level descriptions via API/export
+
+# Step 1: Export from Alation
+# GET /integration/v1/article/?type=column&schema=claims
+alation_fields = fetch_alation_columns(schema="claims")
+
+# Step 2: Map to DCAT dataset descriptions
+for field in alation_fields:
+    column_metadata = {
+        "column_name": field.name,               # "ratedFloodZone"
+        "description": field.description,         # "FEMA flood zone designation..."
+        "data_type": field.data_type,             # "STRING"
+        "valid_values": field.picklist_values,    # ["A", "AE", "VE", "X", ...]
+        "steward": field.steward,                 # "actuarial@company.com"
+    }
+
+# Step 3: Auto-generate code mappings from picklists
+# If Alation has picklist values for a column, turn them into a SKOS ConceptScheme
+if column_metadata["valid_values"]:
+    generate_code_mapping(
+        field_name=field.name,
+        values=column_metadata["valid_values"],
+        source=f"Alation:{field.article_id}"
+    )
+```
+
+**What the automated import handles**:
+
+| Catalog | What Gets Imported | Maps To |
+|---|---|---|
+| **Collibra** | Business terms, definitions, synonyms, domains, stewards | `skos:Concept`, `skos:prefLabel`, `skos:definition`, `skos:altLabel`, `dct:source` |
+| **Alation** | Column descriptions, picklists, data types, owners, lineage | `dcat:Dataset` metadata, `skos:ConceptScheme` codes, `prov:wasDerivedFrom` |
+| **Atlan** | Column-level lineage, tags, popularity metrics | `prov:wasDerivedFrom`, `sm:usageCount` |
+| **DataHub** | Tags, glossary terms, schema metadata | `skos:altLabel`, `dct:description` |
+| **Purview** | Classifications, sensitivity labels, schema | `sm:sensitivityLevel`, `dct:description` |
+| **Excel/CSV** | Data dictionaries (the most common!): column name, type, description, valid values | Everything above, just parsed differently |
+
+> **⚠️ Important**: Imported metadata is a **starting point**, not the finish line. Catalogs often contain stale, incomplete, or conflicting descriptions. Phase 3 (SME review) is where imported metadata gets validated and enriched.
+
+#### 🤖 What Phase 1 Automates
+
+```
+AUTOMATED (no human needed):
+├── Schema inference from source tables (column names, types, nullability)
+├── Data profiling: null %, distinct count, min/max, top-N values per column
+├── Pattern detection on coded fields (regex: "is this field all [A-Z]{1,3}?")
+├── FK candidate detection (column name + type matching across tables)
+├── Collibra/Alation/Atlan/DataHub REST API pull (if credentials provided)
+├── Excel/CSV data dictionary parser (if formatted consistently)
+├── Glossary diff report: "5 new columns since last run, 2 columns removed"
+└── Initial code mapping generation from profiled distinct values
+```
+
+**What Phase 1 produces**:
+
+| Output | Format | What's In It |
+|---|---|---|
+| `domain_field_inventory.csv` | CSV | Every column across all source tables: name, type, null%, distinct values, detected pattern |
+| `catalog_import_log.txt` | Text | What was pulled from Collibra/Alation, what matched, what was missing |
+| `missing_descriptions.txt` | Text | Columns with NO description from any source — prioritised for SME review |
+| `profile_report.html` | HTML | Interactive data profile: distributions, outliers, code value frequencies |
+
+---
+
+### Phase 2: Code Mapping — "What Do the Codes Mean?"
+
+**Goal**: Author the `config/code_mappings.py` dictionary that translates every coded/encoded field value into business language.
+
+#### The Thought Process
+
+```
+For EVERY column flagged as "coded" in Phase 1:
+
+  ┌─────────────────────────────────────────────────────────────┐
+  │ DECISION TREE: How to map this coded column                  │
+  │                                                              │
+  │  Does a formal reference list exist?                         │
+  │  ├── YES 📋 → Import it                                      │
+  │  │   • Collibra picklist → auto-import                       │
+  │  │   • Alation allowed values → auto-import                  │
+  │  │   • Reference table in source DB → SQL query to pull      │
+  │  │   • ISO/industry standard → lookup table in code          │
+  │  │   • API enum definition → parse from OpenAPI spec         │
+  │  │                                                           │
+  │  ├── PARTIALLY → Import + SME gap-fill                       │
+  │  │   • Catalog has 80% of codes → import, then interview     │
+  │  │   • Reference table exists but undocumented → SQL + ask   │
+  │  │                                                           │
+  │  └── NO 🧑 → SME interview                                   │
+  │      • "What does status_code=3 mean?"                       │
+  │      • "Are there undocumented values used in practice?"     │
+  │      • "What does NULL mean in this column?"                 │
+  └─────────────────────────────────────────────────────────────┘
+```
+
+#### Code Mapping Example (from our FEMA domain → your domain)
+
+```python
+# === In config/code_mappings.py ===
+# This is the ONLY file you change for a new domain's code definitions.
+# Format: { field_name: { code_value: "business meaning" } }
+
+ALL_CODE_MAPPINGS = {
+    # ── YOUR DOMAIN: Replace FEMA flood codes with your codes ──
+
+    # Example: Healthcare
+    "CLAIM_STATUS": {
+        "01": "Submitted",
+        "02": "Pending Review",
+        "03": "Approved",
+        "04": "Denied — Not Medically Necessary",
+        "05": "Denied — Out of Network",
+        "06": "Paid",
+        "07": "Appealed",
+        "99": "Archived",
+    },
+
+    # Example: Manufacturing
+    "PRODUCTION_LINE_STATE": {
+        "RUNNING":     "Normal operation",
+        "IDLE":        "Line stopped, no active job",
+        "MAINTENANCE": "Planned maintenance window",
+        "ALARM":       "Fault condition, operator intervention needed",
+        "STARVED":     "Waiting for upstream material",
+        "BLOCKED":     "Downstream buffer full, cannot output",
+    },
+
+    # Example: Supply Chain
+    "SHIPMENT_MODE": {
+        "FTL":  "Full Truckload",
+        "LTL":  "Less Than Truckload",
+        "AIR":  "Air Freight",
+        "OCN":  "Ocean Freight",
+        "INT":  "Intermodal (rail + truck)",
+        "LCL":  "Less Than Container Load",
+        "PARCEL": "Small Package / Parcel Carrier",
+    },
+}
+```
+
+#### 🤖 What Phase 2 Automates
+
+```
+AUTOMATED (tooling does this):
+├── Parse Collibra picklists → generate ALL_CODE_MAPPINGS entries
+├── Parse Alation allowed-values → generate code mapping stubs
+├── Query source DB reference tables → dump distinct (code, label) pairs
+├── Regex-pattern detection → flag columns that look coded
+│   Example: If all values match [A-Z]{1,3} or \d{1,2}, flag as "likely code"
+├── Profile: list ALL distinct values for each coded column
+├── Detect undocumented codes: "value 'X7' appears in 342 rows but has no mapping"
+└── Generate mapping coverage report: "85% of values mapped, 15% undocumented"
+
+🧑 MANUAL (SME required):
+├── Validate auto-imported code meanings (catalogs can be stale!)
+├── Provide business meaning when no catalog exists
+├── Resolve conflicts: "Catalog says code=3 means 'Cancelled' but ops team says 'Voided'"
+├── Add business nuance: "Is 'Pending' different from 'In Review'? What's the SLA?"
+└── Define NULL semantics: "Does NULL mean 'not applicable', 'unknown', or 'not yet assigned'?"
+```
+
+---
+
+### Phase 3: KPI & Metric Definition — "How Do We Measure Success?"
+
+**Goal**: Create the `METRICS_CATALOG` with executable SQL formulas for every business KPI.
+
+#### The Thought Process
+
+```
+🧑 MANUAL — Business Stakeholder Session (1-2 hours)
+
+For each KPI from the Phase 0 question catalog:
+
+  Q1: "What is the FORMULA?" (get it exactly — not "something divided by something")
+      → BAD:  "Claims divided by premiums"     ← ambiguous
+      → GOOD: "SUM(claims_paid) / NULLIF(SUM(premiums_earned), 0) * 100"
+              └── specific columns ──┘ └── division safety ──┘ └── unit ──┘
+
+  Q2: "What TABLE(S) does this come from?"
+      → Single table or multi-table join?
+
+  Q3: "What DIMENSIONS matter for slicing?"
+      → By time? By geography? By product line? By customer segment?
+
+  Q4: "What's a GOOD value vs a BAD value?"
+      → Loss ratio: < 60% good, 60-80% acceptable, > 80% concerning, > 100% urgent
+      → This becomes the agent's explanation context
+
+  Q5: "What FILTERS are standard?"
+      → "Exclude test policies." "Only active claims." "Exclude reinsurance."
+      → These become default WHERE clauses
+
+  Q6: "Does this metric have a REGULATORY definition?"
+      → IRS, SEC, CMS, ISO, etc. — regulatory formulas get precedence
+      → Cite the regulation in the metric's provenance
+```
+
+#### Metric Definition Format
+
+```python
+# === In semantic/knowledge_graph_builder.py ===
+# Replace METRICS_CATALOG with your domain's KPIs
+
+METRICS_CATALOG = [
+    {
+        "iri": "https://yourcompany.dev/metrics/OrderFillRate",
+        "pref_label": "Order Fill Rate",
+        "definition": (
+            "Percentage of customer orders fulfilled completely from "
+            "available inventory within the requested delivery window."
+        ),
+        "formula_sql": (
+            "SUM(CASE WHEN order_status = 'FULFILLED' AND delivered_on_time = TRUE THEN 1 ELSE 0 END) "
+            "/ NULLIF(COUNT(DISTINCT order_id), 0) * 100"
+        ),
+        "unit": "percentage",
+        "good_direction": "higher",       # higher is better
+        "threshold_good": 95.0,           # > 95% is good
+        "threshold_bad": 80.0,            # < 80% needs attention
+        "owner": "Supply Chain Analytics",
+        "source": "Oracle ERP — ORDER_FULFILLMENT table",
+        "regulatory_ref": None,
+    },
+    # ... repeat for each KPI (aim for 8-15 core metrics)
+]
+```
+
+#### 🤖 What Phase 3 Automates
+
+```
+AUTOMATED:
+├── Metric formula parser: detect common SQL patterns (SUM, COUNT, AVG, window functions)
+├── Formula validation: "Does the SQL reference tables that exist in the Gold schema?"
+├── NULLIF injection: auto-wrap denominators with NULLIF(..., 0) for safety
+├── Cross-reference: "Metric A uses column X but that column has no glossary entry"
+├── Unit consistency check: "Metric says 'percentage' but formula returns a raw ratio"
+└── Generate metric lineage graph: which Gold tables feed which KPIs
+
+🧑 MANUAL (SME required):
+├── The formula itself — machines can't know what "churn" means to YOUR business
+├── Thresholds — what's "good" is a business decision, not a data decision
+├── Dimension priorities — which slices matter most for decision-making
+└── Regulatory definitions — compliance formulas need human certification
+```
+
+---
+
+### Phase 4: Glossary Authoring — "What Do We Call Things?"
+
+**Goal**: Build the definitive business glossary that settles terminology debates forever.
+
+#### The Thought Process
+
+```
+🧑 MANUAL — Business Glossary Workshop (1-2 hours)
+
+  "If two analysts give different answers to the same question,
+   it's because they define the terms differently."
+                                          — the reason glossaries exist
+
+  For each term in the glossary, answer:
+
+  ┌─────────────────────────────────────────────────────────────┐
+  │ GLOSSARY ENTRY TEMPLATE                                      │
+  │                                                              │
+  │ TERM:             [Preferred label — the ONE canonical name] │
+  │ DEFINITION:       [1-3 sentences, precise, non-ambiguous]    │
+  │ ALSO KNOWN AS:    [Synonyms, abbreviations, legacy names]    │
+  │ NOT TO BE CONFUSED WITH: [Similar terms, important dist.]    │
+  │ FORMULA (if KPI): [SQL or mathematical expression]           │
+  │ OWNER:            [Who to ask if the definition needs to     │
+  │                    change]                                   │
+  │ SOURCE:           [Regulation, industry standard, or         │
+  │                    internally defined]                        │
+  │ EXAMPLE:          [Concrete example using real-ish numbers]  │
+  └─────────────────────────────────────────────────────────────┘
+```
+
+**Glossary example — from our FEMA domain**:
+
+```python
+GLOSSARY_ENTRIES = [
+    {
+        "pref_label": "Loss Ratio",
+        "definition": (
+            "Ratio of total claims paid to total premiums earned over a "
+            "given period, expressed as a percentage. Measures underwriting "
+            "profitability: below 100% indicates profitable underwriting."
+        ),
+        "alt_labels": ["LR", "Claims Ratio", "Loss Experience"],
+        "not_to_be_confused_with": ["Combined Ratio", "Expense Ratio"],
+        "formula_sql": "SUM(total_claims_paid) / NULLIF(SUM(total_premiums), 0) * 100",
+        "owner": "Chief Actuary",
+        "source": "NFIP Claims Manual, Section 4.2",
+        "example": "Florida 2024: $2.3B claims / $4.1B premiums = 56.1% loss ratio → profitable",
+    },
+    {
+        "pref_label": "Active Policy",
+        "definition": (
+            "A flood insurance policy whose coverage period includes the "
+            "reference date and whose status is not Cancelled, Expired, "
+            "or Voided."
+        ),
+        "alt_labels": ["In-Force Policy", "Live Policy"],
+        "not_to_be_confused_with": ["Policy Application", "Policy Quote"],
+        "owner": "Underwriting Operations",
+        "source": "Internally defined — Policy Admin System business rules",
+    },
+]
+```
+
+**Where catalog imports help**:
+
+| If you have... | You get... | You still need to... |
+|---|---|---|
+| Collibra Glossary | Term names + definitions + domains + stewards | Verify definitions are current, add "not to be confused with," add formulas |
+| Alation Wiki | Detailed field/term descriptions with examples | Standardize to one canonical definition per term |
+| Excel glossary | Quick start — parse into structured format | Validate against actual business usage |
+
+#### 🤖 What Phase 4 Automates
+
+```
+AUTOMATED:
+├── Import from Collibra Business Glossary (REST API)
+├── Import from Alation Wiki articles (tagged as "glossary" or "definition")
+├── Import from Excel/CSV glossary spreadsheets
+├── Glossary completeness check: "Every Gold table column has a glossary entry? Y/N"
+├── Glossary uniqueness check: "Two terms with the same label? Flag for merge."
+├── Cross-reference: "Glossary term X is referenced in Gold table Y but no metric uses it"
+└── Auto-generate alt_labels from existing column aliases, legacy names
+
+🧑 MANUAL (SME required):
+├── The precise definition — machines can suggest from catalogs, humans must verify
+├── The "NOT TO BE CONFUSED WITH" distinction — this is pure business intuition
+├── The concrete example — needs a human who's worked with the data
+└── Resolving conflicting definitions from different catalog sources
+```
+
+---
+
+### Phase 5: Gold Table Design — "What Aggregations Matter?"
+
+**Goal**: Design the Gold layer — pre-aggregated, query-ready tables that answer the top-10 business questions from Phase 0.
+
+#### The Thought Process
+
+```
+For EACH business question from Phase 0:
+
+  "What is the loss ratio by state and flood zone over the last 5 years?"
+                    │              │                  │
+                    ▼              ▼                  ▼
+              DIMENSIONS:      METRIC:           TIME WINDOW:
+              state,           loss_ratio        rolling 5 years
+              flood_zone       (from Phase 3)    with YoY change
+
+  ┌─────────────────────────────────────────────────────────────┐
+  │ GOLD TABLE DESIGN CANVAS                                     │
+  │                                                              │
+  │ TABLE NAME:     gold_loss_ratio_analysis                     │
+  │                                                              │
+  │ GRAIN:          One row per (year, state, county, flood_zone)│
+  │                                                              │
+  │ DIMENSIONS:     year, state, countyCode, ratedFloodZone,     │
+  │                 occupancyType, constructionType              │
+  │                                                              │
+  │ METRICS:        total_premiums, total_claims_paid,           │
+  │                 loss_ratio_pct, yoy_change_pct               │
+  │                                                              │
+  │ SOURCE TABLES:  silver_claims + silver_policies              │
+  │                                                              │
+  │ JOIN:           policy_id (1:N, can lose a policy but have   │
+  │                 multiple claims)                             │
+  │                                                              │
+  │ REFRESH:        Monthly incremental (new policies + claims)  │
+  │                                                              │
+  │ SLA:            Available by 2nd business day of month       │
+  └─────────────────────────────────────────────────────────────┘
+```
+
+**The 8-12 Gold Table Pattern** (applies across domains):
+
+| Table Archetype | What It Answers | Example (Any Domain) |
+|---|---|---|
+| **Summary** | "What happened, by X and Y?" | Claims by geography + time |
+| **Trend** | "How is it changing?" | Monthly severity with YoY |
+| **Risk/Anomaly** | "Where should we focus?" | High-risk entities scored 0-100 |
+| **Ratio/Efficiency** | "How efficient is X?" | Loss ratio, order fill rate |
+| **Coverage/Penetration** | "What's the gap?" | Policies vs eligible properties |
+| **Pricing/Adequacy** | "Are we charging right?" | Premium vs expected loss |
+| **Hotspot/Concentration** | "What's over-represented?" | Repetitive loss properties |
+| **Comparison/Benchmark** | "How does X compare to Y?" | Community vs state average |
+| **Profile/Segmentation** | "What does a typical X look like?" | Building risk by type |
+| **Composite/Index** | "What's the single number?" | 0-100 composite risk score |
+
+#### 🤖 What Phase 5 Automates
+
+```
+AUTOMATED:
+├── DDL generation from the Gold Table Design Canvas
+├── Lakeflow DP pipeline scaffolding: @dp.materialized_view() stubs
+├── JOIN suggestion: "Columns named *_id with matching types across tables"
+├── Aggregation pattern detection: "common_filters", "standard_grouping"
+├── Auto-compaction + CDC properties applied to all Gold tables
+├── Quality expectation stubs: @dp.expect("valid_loss_ratio > 0")
+└── Documentation generation: table descriptions from Phase 1 metadata
+
+🧑 MANUAL (SME + Data Engineer):
+├── The aggregation logic — which GROUP BY dimensions matter
+├── Window function design (YoY change requires LAG with correct partitioning)
+├── Edge case handling: "What if a policy has $0 premium?" (NULLIF, filtering)
+├── Refresh strategy choice: incremental vs full refresh based on data volume
+└── SLA definition — how fresh does each table need to be?
+```
+
+---
+
+### Phase 6: Build, Validate & Deploy
+
+**Goal**: Generate the knowledge graph, run SHACL validation, test the Agent, and deploy.
+
+```
+🤖 AUTOMATED PIPELINE:
+
+  ┌───────────┐     ┌───────────┐     ┌───────────┐     ┌───────────┐
+  │ 1. BUILD  │────▶│2. VALIDATE│────▶│  3. TEST  │────▶│ 4. DEPLOY │
+  │           │     │           │     │           │     │           │
+  │ Generate  │     │ SHACL     │     │ Agent Q&A │     │ databricks│
+  │ RDF graph │     │ shapes    │     │ validation│     │ bundle    │
+  │ from code │     │ check     │     │ 150-200   │     │ deploy    │
+  │ mappings  │     │ graph     │     │ labeled   │     │           │
+  │ + metrics │     │ quality   │     │ Q&A pairs │     │           │
+  │ + glossary│     │           │     │           │     │           │
+  └───────────┘     └───────────┘     └───────────┘     └───────────┘
+       │                 │                 │                 │
+       ▼                 ▼                 ▼                 ▼
+  builder.py       shacl_shapes.py   evaluate_agent()   databricks.yml
+  build_all()      validate()        CLEARS scores      bundle deploy
+```
+
+```python
+# === End-to-end validation script (Phase 6) ===
+from semantic.knowledge_graph_builder import KnowledgeGraphBuilder
+from semantic.shacl_shapes import validate_from_sks
+from ai_interface.databricks_agent import deploy_agent, evaluate_agent
+
+# 1. Build the knowledge graph
+builder = KnowledgeGraphBuilder()
+stats = builder.build_all()
+assert stats["total_triples"] > 0, "Graph is empty — check code mappings"
+print(f"✓ Knowledge graph: {stats['total_triples']} triples, "
+      f"{stats['glossary']} terms, {stats['metrics']} KPIs, "
+      f"{stats['datasets']} datasets")
+
+# 2. SHACL validation
+conforms, report = validate_from_sks(builder.sks)
+if not conforms:
+    print(f"✗ SHACL validation failed:\n{report}")
+else:
+    print(f"✓ SHACL validation: all shapes satisfied")
+
+# 3. Agent evaluation (CLEARS — requires 150-200 labeled Q&A pairs)
+eval_results = evaluate_agent(
+    eval_dataset_path="./tests/domain_eval_questions.jsonl"
+)
+print(f"✓ CLEARS scores: correctness={eval_results['metrics'].get('correctness', 0):.2f}, "
+      f"relevance={eval_results['metrics'].get('relevance_to_query', 0):.2f}, "
+      f"safety={eval_results['metrics'].get('safety', 0):.2f}")
+
+# 4. Deploy
+deployment = deploy_agent()
+print(f"✓ Deployed: {deployment.query_endpoint}")
+print(f"\n🎉 Domain onboarded. Agent is live. Ask your first business question.")
+```
+
+---
+
+### Automation Spectrum — What's Manual vs Automated
+
+```
+FULLY AUTOMATED (🤖🤖🤖)              SEMI-AUTOMATED (🤖🧑)           FULLY MANUAL (🧑🧑🧑)
+─────────────────────────            ──────────────────────          ─────────────────────
+• Schema inference from              • Collibra/Alation import       • Business question
+  source tables                        (auto-pull + SME verify)        prioritization
+• Data profiling (null%,             • Code mapping generation       • KPI formula definitions
+  distinct count, min/max)             (auto-pull picklists +        • "Good" vs "bad" thresholds
+• Pattern detection on                 SME validate meanings)        • Glossary definitions
+  coded fields                       • Gold table scaffolding          (the precise wording)
+• FK candidate detection               (framework generates          • "Not to be confused with"
+• Glossary uniqueness check            stub, engineer fills in         distinctions
+• DDL generation                       aggregation)                 • Regulatory compliance
+• Lakeflow DP pipeline               • Agent tool registration        certification
+  scaffolding                          (auto-register from           • Domain-specific edge cases
+• SHACL validation                     agent_tools.py, config        • Conflicting definition
+• RDF graph generation                 is per-domain)                  resolution
+• Delta table properties             • Metric formula validation     • SLA definition
+  (compaction, CDC)                    (syntax check OK, but         • Data source priority
+• bundle deploy                        business logic needs SME)       (which source system is
+• Inference table setup             • Glossary import from             authoritative)
+• MLflow 3 tracing                     catalogs (auto-import,       • SME interview sessions
+• CLEARS evaluation scoring            SME validates currency)
+```
+
+---
+
+### Decision Tree: "Which Path Should I Take?"
+
+```
+                         ┌──────────────────────────────┐
+                         │ START: You want to onboard   │
+                         │ a new domain.                │
+                         └──────────────┬───────────────┘
+                                        │
+                    ┌───────────────────┼───────────────────────┐
+                    ▼                   ▼                        ▼
+          ┌───────────────┐   ┌───────────────┐       ┌──────────────────┐
+          │ You have a    │   │ You have a    │       │ You have NO      │
+          │ DATA CATALOG  │   │ SPREADSHEET-  │       │ METADATA at all  │
+          │ (Collibra,    │   │ BASED data    │       │ (raw tables,     │
+          │  Alation,     │   │ dictionary    │       │  tribal          │
+          │  Atlan, etc.) │   │               │       │  knowledge only) │
+          └───────┬───────┘   └───────┬───────┘       └────────┬─────────┘
+                  │                   │                         │
+                  ▼                   ▼                         ▼
+          ┌───────────────┐   ┌───────────────┐       ┌──────────────────┐
+          │ FAST PATH     │   │ STANDARD PATH │       │ WORKSHOP PATH    │
+          │               │   │               │       │                  │
+          │ Phase 1:      │   │ Phase 1:      │       │ Phase 0: Extended│
+          │  Auto-import  │   │  Parse Excel  │       │  (4-6 hours of   │
+          │  from catalog │   │  + auto-profi │       │   SME workshops) │
+          │ Phase 2:      │   │ Phase 2:      │       │ Phase 1: Auto-   │
+          │  Auto-gen     │   │  Auto-stub    │       │  profile only    │
+          │  code maps    │   │  + SME fill   │       │  (no catalog to  │
+          │  from picklist│   │ Phase 3: SME  │       │   import from)   │
+          │ Phase 3: SME  │   │  defines KPIs │       │ Phase 2: SME     │
+          │  validates    │   │ Phase 4: SME  │       │  authors all     │
+          │  imports      │   │  authors      │       │  code mappings   │
+          │               │   │  glossary     │       │ Phase 3-5: Full  │
+          │ ⏱ ~2-3 days   │   │               │       │  manual authoring│
+          │  (mostly      │   │ ⏱ ~1 week     │       │                  │
+          │   automated)  │   │  (mixed)      │       │ ⏱ ~2-3 weeks     │
+          └───────────────┘   └───────────────┘       │  (SME-intensive) │
+                                                      └──────────────────┘
+```
+
+---
+
+### Summary: What Changes Per Domain
+
+| File | What You Replace | Effort | Automation Level |
+|---|---|---|---|
+| `config/code_mappings.py` | Domain code dictionaries (FEMA zones → your codes) | 1-3 days | 📋 Semi-auto (import picklists + SME fill gaps) |
+| `semantic/knowledge_graph_builder.py` — `METRICS_CATALOG` | 8-15 KPIs with SQL formulas | 2-5 days | 🧑 Manual (formulas need SME) |
+| `semantic/knowledge_graph_builder.py` — `GLOSSARY_ENTRIES` | 15-30 business terms with definitions | 1-3 days | 📋 Semi-auto (import from catalog + SME verify) |
+| `semantic/knowledge_graph_builder.py` — `GOLD_TABLE_CATALOG` | 8-12 Gold table descriptions | 0.5 day | 🤖 Auto-generated from Gold table schemas |
+| `gold/dlt_gold_pipeline.py` | 8-12 Gold table query logic | 3-7 days | 🧑 Manual (aggregation logic is domain-specific) |
+| `ai_interface/databricks_agent.py` — `AGENT_SYSTEM_PROMPT` | Table list + KPI list in prompt | 0.5 day | 🤖 Auto-generated from `get_semantic_context()` |
+| **Everything else** | **UNCHANGED** | 0 | N/A |
+
+**Files you never touch**: `maplib_engine.py`, `sparql_queries.py`, `shacl_shapes.py`, `agent_tools.py`, `quality_engine.py`, `fema_api_client.py` (replace with your source), `settings.py` (configure, don't modify).
+
+> **💡 Pro tip**: Start with the **Fast Path** even if you don't have a catalog. Run the profiling tools on your source data first — they'll surface code fields, patterns, and missing descriptions automatically. That 30-minute automated profile run saves 2-3 hours of manual column-by-column inspection.
 
 ---
 
