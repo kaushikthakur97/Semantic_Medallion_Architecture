@@ -83,53 +83,221 @@ databricks bundle run semantic_medallion_pipeline
 ## Architecture Diagram
 
 ```
-┌──────────────────────────────────────────────────────────────┐
-│                      USER INTERFACE                           │
-│  Natural Language: "What's the loss ratio in Florida?"        │
-└────────────────────┬─────────────────────────────────────────┘
-                     │
-┌────────────────────▼─────────────────────────────────────────┐
-│               AI AGENT (Mosaic AI Agent Framework GA)         │
-│  Tools: lookup_glossary(), get_metric_formula(),              │
-│         resolve_code(), find_join_path(), list_datasets()     │
-│  Managed MCP + AI Gateway + Lakebase memory                  │
-│  Flow: Question → Glossary Lookup → Formula Retrieval        │
-│        → SQL Generation → Validation → DBSQL Execution       │
-└────────────────────┬─────────────────────────────────────────┘
-                     │ Managed MCP tools (Unity Catalog governed)
-┌────────────────────▼─────────────────────────────────────────┐
-│           SEMANTIC KNOWLEDGE SPACE (SKS)                       │
-│  Unity Catalog Schema: semantic_medallion.semantic             │
-│  ┌──────────────────────────────────────────────────────┐    │
-│  │ RDF Knowledge Graph (maplib + Polars + Apache Arrow)  │    │
-│  │ • Glossary Concepts (SKOS) — domain business terms    │    │
-│  │ • Metric Definitions (sm:Metric) — KPIs with SQL     │    │
-│  │ • Dataset Catalog (DCAT) — Gold tables described     │    │
-│  │ • Code Schemes (SKOS ConceptScheme) — domain codes    │    │
-│  │ • Entity Relationships (sm:Relationship) — join paths│    │
-│  │ • SPARQL Engine — pre-built queries                  │    │
-│  └──────────────────────────────────────────────────────┘    │
-└────────────────────┬─────────────────────────────────────────┘
-                     │ reads/writes via Lakeflow Declarative Pipelines
-┌────────────────────▼─────────────────────────────────────────┐
-│                  GOLD LAYER (Auto-generated)                    │
-│  Unity Catalog: semantic_medallion.gold.*                      │
-│  Generated from semantic layer metrics + Silver schemas        │
-│  Auto-compacted, Change Data Feed enabled                     │
-└────────────────────┬─────────────────────────────────────────┘
-                     │
-┌────────────────────▼─────────────────────────────────────────┐
-│              SILVER LAYER (Validated + Quarantine)             │
-│  Unity Catalog: semantic_medallion.silver.*                    │
-│  Domain-validated, type-cast, deduplicated                    │
-└────────────────────┬─────────────────────────────────────────┘
-                     │
-┌────────────────────▼─────────────────────────────────────────┐
-│              BRONZE LAYER (Immutable Raw Data)                 │
-│  Unity Catalog: semantic_medallion.bronze.*                    │
-│  Append-only, partitioned by state, CDC enabled               │
-│  Source: FEMA OpenFEMA API (NFIP Claims, Policies, etc.)     │
-└──────────────────────────────────────────────────────────────┘
+╔══════════════════════════════════════════════════════════════════════════════════════════════════════╗
+║                              SEMANTIC MEDALLION — COMPLETE ARCHITECTURE                              ║
+║                        Data Flows, Semantic Flows, and Component Interconnections                     ║
+╚══════════════════════════════════════════════════════════════════════════════════════════════════════╝
+
+                                    ┌──────────────────────────────────────┐
+                                    │           USER INTERFACE              │
+                                    │                                      │
+                                    │  "What's the loss ratio in FL?"      │
+                                    │  "Create a Claims Frequency view     │
+                                    │   by state, zone, and year"          │
+                                    └──────────────────┬───────────────────┘
+                                                       │
+                              ┌────────────────────────┼──────────────────────────────┐
+                              │                        ▼                              │
+                              │  ┌─────────────────────────────────────────────────┐  │
+                              │  │          AI AGENT (Mosaic AI Agent Framework)    │  │
+                              │  │   13 Managed MCP Tools • AI Gateway • Lakebase   │  │
+                              │  │    DBSQL Execution • MLflow 3 Tracing • CLEARS   │  │
+                              │  │                                                  │  │
+                              │  │  ┌───────────────────────┐ ┌──────────────────┐  │  │
+                              │  │  │   QUERY TOOLS (8)     │ │  GEN TOOLS (5)   │  │  │
+                              │  │  │                       │ │                  │  │  │
+                              │  │  │  lookup_glossary      │ │  generate_gold   │  │  │
+                              │  │  │  get_metric_formula   │ │  _table          │  │  │
+                              │  │  │  resolve_code         │ │  list_metrics    │  │  │
+                              │  │  │  find_join_path       │ │  _available      │  │  │
+                              │  │  │  list_datasets        │ │  list_silver     │  │  │
+                              │  │  │  query_semantic_graph │ │  _schemas        │  │  │
+                              │  │  │  validate_sql_against │ │  find_gold       │  │  │
+                              │  │  │  _semantics           │ │  _config         │  │  │
+                              │  │  │  get_semantic_context │ │  deploy_gold     │  │  │
+                              │  │  │                       │ │  _table          │  │  │
+                              │  │  └───────────┬───────────┘ └────────┬─────────┘  │  │
+                              │  └──────────────┼──────────────────────┼────────────┘  │
+                              │                 │                      │               │
+                              │    ┌────────────┼──────────────────────┼────────┐      │
+                              │    │            ▼                      ▼        │      │
+                              │    │  ┌──────────────────────────────────────┐  │      │
+                              │    │  │       QUERY & GENERATION FLOW        │  │      │
+                              │    │  │                                      │  │      │
+                              │    │  │  QUERY:  Question → Glossary →       │  │      │
+                              │    │  │          Formula → Join Path →       │  │      │
+                              │    │  │          SQL Gen → Validate →        │  │      │
+                              │    │  │          Execute → Answer            │  │      │
+                              │    │  │                                      │  │      │
+                              │    │  │  CREATE: "Create table for X" →      │  │      │
+                              │    │  │          generate_gold_table() →     │  │      │
+                              │    │  │          deploy_gold_table() →       │  │      │
+                              │    │  │          New Gold table live         │  │      │
+                              │    │  └──────────────────────────────────────┘  │      │
+                              │    └────────────────────┬─────────────────────────┘      │
+                              │                         │                                │
+                              │                         ▼                                │
+                              │  ┌───────────────────────────────────────────────────┐   │
+                              │  │           SEMANTIC KNOWLEDGE SPACE (SKS)            │   │
+                              │  │       Unity Catalog: semantic_medallion.semantic     │   │
+                              │  │                                                     │   │
+                              │  │  ┌──────────────────────────────────────────────┐  │   │
+                              │  │  │        RDF KNOWLEDGE GRAPH ENGINE             │  │   │
+                              │  │  │        maplib (Rust) + Polars + Arrow         │  │   │
+                              │  │  │                                               │  │   │
+                              │  │  │  ┌─────────┐ ┌─────────┐ ┌──────────────┐   │  │   │
+                              │  │  │  │  SKOS   │ │  DCAT   │ │    PROV      │   │  │   │
+                              │  │  │  │Glossary │ │Dataset  │ │ Provenance   │   │  │   │
+                              │  │  │  │Concepts │ │Catalog  │ │  Tracking    │   │  │   │
+                              │  │  │  └─────────┘ └─────────┘ └──────────────┘   │  │   │
+                              │  │  │  ┌─────────┐ ┌─────────┐ ┌──────────────┐   │  │   │
+                              │  │  │  │ sm:     │ │  OTTR   │ │   SHACL      │   │  │   │
+                              │  │  │  │Metric   │ │Template │ │ Validation   │   │  │   │
+                              │  │  │  │Formulas │ │ Engine  │ │  Shapes      │   │  │   │
+                              │  │  │  └─────────┘ └─────────┘ └──────────────┘   │  │   │
+                              │  │  │                                               │  │   │
+                              │  │  │  ┌──────────────────────────────────────┐    │  │   │
+                              │  │  │  │    SPARQL Query Engine (Oxigraph)     │    │  │   │
+                              │  │  │  │    30+ pre-built queries for AI Agent │    │  │   │
+                              │  │  │  └──────────────────────────────────────┘    │  │   │
+                              │  │  └──────────────────────────────────────────────┘  │   │
+                              │  │                                                     │   │
+                              │  │  ┌─────────────────────┐  ┌──────────────────────┐ │   │
+                              │  │  │    IRI MINTER        │  │   VECTOR STORE       │ │   │
+                              │  │  │  iri_minting.py      │  │ vector_embeddings.py │ │   │
+                              │  │  │                     │  │                      │ │   │
+                              │  │  │ • W3C Linked Data   │  │ • Business Docs →    │ │   │
+                              │  │  │ • CURIEs (metric:   │  │   Chunks → Embeddings│ │   │
+                              │  │  │   loss-ratio)       │  │ • Cosine Similarity  │ │   │
+                              │  │  │ • Auto-minting from │  │   Semantic Search    │ │   │
+                              │  │  │   metadata          │  │ • Topic Filtering    │ │   │
+                              │  │  │ • Registry tracking │  │ • LLM Context Ground │ │   │
+                              │  │  └──────────┬──────────┘  └──────────┬───────────┘ │   │
+                              │  └─────────────┼────────────────────────┼─────────────┘   │
+                              │                │                        │                 │
+                              └────────────────┼────────────────────────┼─────────────────┘
+                                               │                        │
+                   ╔═══════════════════════════╪════════════════════════╪══════════════╗
+                   ║     GOLD GENERATOR        │                        │              ║
+                   ║   gold_generator.py        ▼                        │              ║
+                   ║  ┌─────────────────────────────────────────────┐    │              ║
+                   ║  │  Reads semantic layer and generates         │    │              ║
+                   ║  │  complete, executable Gold table configs    │    │              ║
+                   ║  │                                             │    │              ║
+                   ║  │  Inputs:  Metric Formulas (from SKS)        │    │              ║
+                   ║  │           Silver Schemas (field inventory)  │◄───┘              ║
+                   ║  │           Entity Relationships (join paths) │                   ║
+                   ║  │           Business Glossary (definitions)   │                   ║
+                   ║  │                                             │                   ║
+                   ║  │  Outputs: GoldTableConfig                   │                   ║
+                   ║  │           → to_sql()                        │                   ║
+                   ║  │           → to_pyspark_code()               │                   ║
+                   ║  │           → to_metric_dict()                │                   ║
+                   ║  │           → export_pyspark()                │                   ║
+                   ║  └─────────────────────┬───────────────────────┘                   ║
+                   ╚════════════════════════╪══════════════════════════════════════════╝
+                                            │
+         ╔══════════════════════════════════╪══════════════════════════════════════════╗
+         ║                         DATA PLANE — MEDALLION LAYERS                        ║
+         ║                                                                              ║
+         ║  ┌───────────────────────────────────────────────────────────────────────┐  ║
+         ║  │                    GOLD LAYER (Analytical Aggregates)                   │  ║
+         ║  │              Unity Catalog: semantic_medallion.gold.*                   │  ║
+         ║  │                                                                         │  ║
+         ║  │  Auto-generated from semantic metrics + Silver source tables            │  ║
+         ║  │  Lakeflow Declarative Pipelines: @dp.materialized_view()                │  ║
+         ║  │  CDC enabled • Auto-compaction • Incremental refresh                    │  ║
+         ║  │  Built on Spark 4.0+ (DBR 17.3 LTS)                                    │  ║
+         ║  └───────────────────────────────┬───────────────────────────────────────┘  ║
+         ║                                  │                                          ║
+         ║                                  │  ┌──────────────────────────────────┐   ║
+         ║                                  │  │  KNOWLEDGE GRAPH BUILDER          │   ║
+         ║                                  │  │  knowledge_graph_builder.py       │   ║
+         ║                                  │  │                                    │   ║
+         ║                                  │  │  Reads:  code_mappings.py          │   ║
+         ║                                  │  │          METRICS_CATALOG           │   ║
+         ║                                  │  │          GOLD_TABLE_CATALOG        │   ║
+         ║                                  │  │          ENTITY_RELATIONSHIPS      │   ║
+         ║                                  │  │          GLOSSARY_ENTRIES          │   ║
+         ║                                  │  │                                    │   ║
+         ║                                  │  │  Builds: RDF triples via OTTR      │   ║
+         ║                                  │  │          templates → SKS Graph     │   ║
+         ║                                  │  │  Exports: Turtle • JSON-LD •       │   ║
+         ║                                  │  │           NTriples • Parquet       │   ║
+         ║                                  │  └──────────────────┬─────────────────┘   ║
+         ║                                  │                     │                     ║
+         ║                                  ▼                     │                     ║
+         ║  ┌───────────────────────────────────────────────────────────────────────┐  ║
+         ║  │                    SILVER LAYER (Validated & Clean)                     │  ║
+         ║  │              Unity Catalog: semantic_medallion.silver.*                 │  ║
+         ║  │                                                                         │  ║
+         ║  │  ┌───────────────────────────┐   ┌──────────────────────────────────┐  │  ║
+         ║  │  │     QUALITY ENGINE        │   │       DOMAIN VALIDATOR            │  │  ║
+         ║  │  │  silver/quality_engine.py │   │  silver/quality_engine.py         │  │  ║
+         ║  │  │                           │   │                                  │  │  ║
+         ║  │  │  • Type casting           │   │  • Loads domain rules from        │  │  ║
+         ║  │  │  • Deduplication          │   │    config/code_mappings.py        │◄─┘  ║
+         ║  │  │  • Null categorization    │   │  • Merges with SKS concept        │     ║
+         ║  │  │  • Range validation       │   │    schemes (SKOS)                 │     ║
+         ║  │  │  • Quarantine routing     │   │  • Quarantines invalid records    │     ║
+         ║  │  └───────────────────────────┘   └──────────────────────────────────┘     ║
+         ║  └───────────────────────────────┬───────────────────────────────────────┘  ║
+         ║                                  │                                          ║
+         ║                                  ▼                                          ║
+         ║  ┌───────────────────────────────────────────────────────────────────────┐  ║
+         ║  │                    BRONZE LAYER (Immutable Raw Data)                    │  ║
+         ║  │              Unity Catalog: semantic_medallion.bronze.*                 │  ║
+         ║  │                                                                         │  ║
+         ║  │  Append-only inserts • Partitioned by state • CDC enabled               │  ║
+         ║  │  Metadata envelope on every row:                                        │  ║
+         ║  │    _ingested_at (timestamp) • _batch_id (UUID) • _source_url (string)   │  ║
+         ║  └───────────────────────────────┬───────────────────────────────────────┘  ║
+         ║                                  │                                          ║
+         ╚══════════════════════════════════╪══════════════════════════════════════════╝
+                                            │
+         ┌──────────────────────────────────┼──────────────────────────────────────┐
+         │                     EXTERNAL INPUTS                                      │
+         │                                                                          │
+         │  ┌─────────────────────────────────┐  ┌──────────────────────────────┐  │
+         │  │     FEMA OpenFEMA API            │  │   BUSINESS DOCUMENTS          │  │
+         │  │  fema_api_client.py              │  │  business_docs_ingestion.py   │  │
+         │  │                                  │  │                               │  │
+         │  │  Datasets:                       │  │  • NFIP Flood Insurance       │  │
+         │  │  • NFIP Claims (FimaNfipClaims)  │  │    Manual (PDF)               │  │
+         │  │  • NFIP Policies                 │  │  • CRS Coordinator's Guide    │  │
+         │  │  • Multi-Loss Properties         │  │  • Insurance Glossary         │  │
+         │  │  • Community Information         │  │  • Regulatory Guidelines      │  │
+         │  │                                  │  │                               │  │
+         │  │  Features:                       │  │  Pipeline:                    │  │
+         │  │  • Paginated streaming ingest    │  │  PDF/HTML → Parse → Chunk     │  │
+         │  │  • Checkpoint/resume support     │  │  → EmbeddingGenerator →       │  │
+         │  │  • Metadata drift detection      │  │  VectorStore → Semantic       │  │
+         │  │  • SHA-256 content hashing       │  │  Search → LLM Context         │  │
+         │  └─────────────────────────────────┘  └──────────────────────────────┘  │
+         │                                                                          │
+         └──────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│                              ORCHESTRATION & DEPLOYMENT                                │
+│                                                                                       │
+│  ┌────────────────────────┐  ┌─────────────────────────┐  ┌────────────────────────┐ │
+│  │   PIPELINE RUNNER       │  │   DATABRICKS DEPLOY      │  │   CONFIGURATION        │ │
+│  │ pipeline_runner.py      │  │                          │  │                        │ │
+│  │                         │  │  databricks.yml bundle   │  │  config/settings.py    │ │
+│  │  End-to-end execution:  │  │  ┌────────────────────┐  │  │  • Databricks workspace│ │
+│  │  Bronze → Silver →      │  │  │ Unity Catalog      │  │  │  • Spark 4.0 config   │ │
+│  │  Gold → SKS → Export    │  │  │ Schemas & Volumes  │  │  │  • maplib settings    │ │
+│  │  Checkpoint/resume      │  │  │ Lakeflow DP Pipe   │  │  │  • AI Agent config    │ │
+│  │  Error handling/retry   │  │  │ Workflow (8 tasks) │  │  │  • FEMA API params    │ │
+│  │                         │  │  │ Model Serving EP   │  │  │  • IRI base URLs      │ │
+│  │                         │  │  │ Quality Monitors   │  │  │                        │ │
+│  │                         │  │  │ Notebooks          │  │  │  config/code_mappings  │ │
+│  │                         │  │  └────────────────────┘  │  │  • Domain codes        │ │
+│  │                         │  │  $ databricks bundle     │  │  • Flood zone mappings │ │
+│  │                         │  │    deploy && run         │  │  • CRS class tiers     │ │
+│  └────────────────────────┘  └─────────────────────────┘  └────────────────────────┘ │
+│                                                                                       │
+└──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
