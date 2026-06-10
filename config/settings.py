@@ -121,9 +121,17 @@ class FemaAPIConfig:
 # ---------------------------------------------------------------------------
 @dataclass
 class SparkConfig:
-    """Spark session configuration for Delta Lake operations."""
+    """Spark session configuration for Delta Lake operations.
+
+    Target: DBR 17.3 LTS (Spark 4.0.0) — current LTS as of June 2026.
+    Also compatible with DBR 18 Beta (Spark 4.1.0).
+    """
     app_name: str = "SemanticMedallionArchitecture"
     master: str = "local[*]"  # local mode; Databricks overrides this
+
+    # DBR version (for reference — actual version set in databricks.yml)
+    dbr_version: str = "17.3"       # LTS, supported through Oct 2028
+    spark_version: str = "4.0.0"    # Apache Spark bundled with DBR 17.3
 
     # Delta Lake settings
     delta_checkpoint_interval: int = 10
@@ -247,28 +255,35 @@ class MaplibConfig:
 
 
 # ---------------------------------------------------------------------------
-# Databricks Agent Configuration
+# Databricks Agent Configuration (Mosaic AI Agent Framework GA)
 # ---------------------------------------------------------------------------
 @dataclass
 class AgentConfig:
-    """Configuration for the Databricks Compound AI Agent.
+    """Configuration for the Mosaic AI Agent (GA as of early 2026).
 
     The Semantic Medallion Agent bridges natural language to the
     Semantic Knowledge Space (SKS) and Gold layer tables.
 
-    It uses Unity Catalog functions as tools to:
+    It uses Managed MCP tools (UC Functions) to:
       - Look up business glossary terms
       - Retrieve KPI formulas (SQL)
       - Resolve coded values
       - Find join paths between tables
+
+    2026 features:
+      - Managed MCP — governed tool surface via Unity Catalog
+      - Lakebase — persistent agent memory (Delta-backed)
+      - AI Gateway — single control plane for all model/tool calls
+      - MLflow 3 Tracing — GenAI-native observability
+      - CLEARS Eval — standardized 6-dimension quality rubric
     """
     agent_name: str = "semantic_medallion_agent"
-    model: str = "databricks-claude-sonnet-4"
+    model: str = "databricks-claude-sonnet-4-6"
     temperature: float = 0.1
     max_tokens: int = 4096
     max_iterations: int = 10
 
-    # Tool access
+    # Tool access (exposed as Managed MCP tools via UC)
     enabled_tools: List[str] = field(default_factory=lambda: [
         "lookup_glossary",
         "get_metric_formula",
@@ -279,20 +294,47 @@ class AgentConfig:
         "get_semantic_context",
     ])
 
+    # Lakebase persistent memory (new in 2026)
+    lakebase_enabled: bool = True
+
+    # AI Gateway integration
+    ai_gateway_enabled: bool = True
+
+    # MLflow 3 evaluation (CLEARS)
+    evaluation_enabled: bool = True
+
     # SQL Warehouse for query execution
     sql_warehouse_id: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
-# AI / LLM Configuration
+# AI / LLM Configuration (June 2026 — latest models via AI Gateway)
 # ---------------------------------------------------------------------------
 @dataclass
 class AIConfig:
-    """Configuration for the AI Query Interface."""
-    model: str = "claude-sonnet-4-6"  # Default model for SQL generation
+    """Configuration for the AI Query Interface and AI Gateway.
+
+    As of June 2026, Databricks hosts these foundation models natively
+    via the AI Gateway. Use the fully-qualified model endpoint name.
+    """
+    # Primary model for SQL generation (Claude Sonnet 4.6 — latest June 2026)
+    model: str = "databricks-claude-sonnet-4-6"
+
+    # Alternative models available in the workspace
+    alt_models: List[str] = field(default_factory=lambda: [
+        "databricks-claude-opus-4-8",     # Highest capability, complex reasoning
+        "databricks-gpt-5-4",             # Strong SQL generation
+        "databricks-gemini-3-1-pro",      # Multimodal, long context
+        "databricks-llama-4-maverick",    # Open-source option
+    ])
+
     max_context_tokens: int = 8000     # Max tokens for semantic context injection
     temperature: float = 0.0           # Deterministic SQL generation
     max_retries: int = 3
+
+    # AI Gateway configuration (control plane for all model calls)
+    ai_gateway_enabled: bool = True
+    ai_gateway_rate_limit_per_minute: int = 100
 
     # Pre-built report templates (guaranteed accuracy queries)
     report_template_count: int = 20

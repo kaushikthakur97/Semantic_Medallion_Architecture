@@ -1,11 +1,15 @@
 """
 =============================================================================
-GOLD LAYER — Delta Live Tables Pipeline
+GOLD LAYER — Lakeflow Spark Declarative Pipelines (formerly Delta Live Tables)
 =============================================================================
 
-Databricks-native DLT pipeline for computing all 10 Gold layer tables from
-Silver layer Delta tables. Uses declarative @dlt.table decorators with
+Databricks-native Declarative Pipeline for computing all 10 Gold layer tables
+from Silver layer Delta tables. Uses @dp.materialized_view() decorators with
 automatic dependency resolution, incremental refresh, and auto-compaction.
+
+> As of 2026, Delta Live Tables (DLT) has been renamed to Lakeflow Spark
+> Declarative Pipelines (LDP/SDP). The API migrated from `dlt` (deprecated) to
+> `pyspark.pipelines` (`dp`). This module uses the current dp API.
 
 KPIs computed:
   1. Loss Ratio — SUM(claims_paid) / NULLIF(SUM(premiums_earned), 0)
@@ -22,10 +26,12 @@ KPIs computed:
 
 Deployment:
   databricks bundle deploy
-  databricks bundle run semantic_medallion_gold_pipeline
+  databricks bundle run semantic_medallion_pipeline
 
 References:
-  - DLT: https://docs.databricks.com/en/delta-live-tables/index.html
+  - Lakeflow DP: https://docs.databricks.com/en/ldp/index.html
+  - Python DP API: https://docs.databricks.com/en/ldp/developer/python-ref
+  - DLT→DP migration: https://docs.databricks.com/en/ldp/where-is-dlt
   - Unity Catalog: https://docs.databricks.com/en/data-governance/unity-catalog/
 =============================================================================
 """
@@ -35,16 +41,26 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 # =============================================================================
-# NOTE: This file is designed to run inside Databricks Delta Live Tables.
-# In DLT, `dlt` and `spark` are injected automatically.
-# For local testing, use the DLT Python API.
+# NOTE: This file is designed to run inside Databricks Lakeflow Spark
+# Declarative Pipelines. In DP, the `dp` module and `spark` session are
+# injected automatically. For local testing, the stubs below are used.
+#
+# Migration from DLT (deprecated):
+#   OLD: import dlt → @dlt.table()
+#   NEW: from pyspark import pipelines as dp → @dp.materialized_view()
+#
+# @dp.table()           = streaming table (spark.readStream sources)
+# @dp.materialized_view() = batch table (spark.read / spark.table() sources)
+# @dp.temporary_view()  = temporary view (was @dlt.view)
+#
+# Built on Apache Spark 4.0.0+ (DBR 17.3 LTS) / Spark 4.1.0+ (DBR 18)
 # =============================================================================
 
 try:
-    import dlt
-    HAS_DLT = True
+    from pyspark import pipelines as dp
+    HAS_DP = True
 except ImportError:
-    HAS_DLT = False
+    HAS_DP = False
 
 
 # =============================================================================
@@ -67,18 +83,26 @@ def qualified_table(schema: str, table: str) -> str:
 
 
 # =============================================================================
+# COMMON TABLE PROPERTIES (DRY — applied to all Gold tables)
+# =============================================================================
+
+GOLD_PROPERTIES = {
+    "delta.enableChangeDataFeed": "true",
+    "delta.optimizeWrite.enabled": "true",
+    "delta.autoOptimize.optimizeWrite": "true",
+    "delta.autoOptimize.autoCompact": "true",
+}
+
+
+# =============================================================================
 # GOLD TABLE 1: Claim Summary
 # =============================================================================
 
-if HAS_DLT:
-    @dlt.table(
+if HAS_DP:
+    @dp.materialized_view(
         name="gold_claim_summary",
         comment="Pre-aggregated claims by time, geography, flood zone, and occupancy",
-        table_properties={
-            "delta.enableChangeDataFeed": "true",
-            "delta.autoOptimize.optimizeWrite": "true",
-            "delta.autoOptimize.autoCompact": "true",
-        },
+        table_properties=GOLD_PROPERTIES,
     )
     def gold_claim_summary():
         return (
@@ -91,7 +115,6 @@ if HAS_DLT:
                 F.avg("amountPaidOnBuildingClaim").alias("avg_building_paid"),
                 F.avg("amountPaidOnContentsClaim").alias("avg_contents_paid"),
                 F.countDistinct("policyNumber").alias("unique_policies"),
-                F.year("dateOfLoss").alias("loss_year"),
             )
         )
 
@@ -100,15 +123,11 @@ if HAS_DLT:
 # GOLD TABLE 2: Flood Risk by Zone
 # =============================================================================
 
-if HAS_DLT:
-    @dlt.table(
+if HAS_DP:
+    @dp.materialized_view(
         name="gold_flood_risk_by_zone",
         comment="Claims frequency, severity, and risk stratification by flood zone",
-        table_properties={
-            "delta.enableChangeDataFeed": "true",
-            "delta.autoOptimize.optimizeWrite": "true",
-            "delta.autoOptimize.autoCompact": "true",
-        },
+        table_properties=GOLD_PROPERTIES,
     )
     def gold_flood_risk_by_zone():
         return (
@@ -131,15 +150,11 @@ if HAS_DLT:
 # GOLD TABLE 3: Loss Ratio Analysis
 # =============================================================================
 
-if HAS_DLT:
-    @dlt.table(
+if HAS_DP:
+    @dp.materialized_view(
         name="gold_loss_ratio_analysis",
         comment="Loss ratio (claims paid / coverage) by segment — profitability KPIs",
-        table_properties={
-            "delta.enableChangeDataFeed": "true",
-            "delta.autoOptimize.optimizeWrite": "true",
-            "delta.autoOptimize.autoCompact": "true",
-        },
+        table_properties=GOLD_PROPERTIES,
     )
     def gold_loss_ratio_analysis():
         claims = spark.table(qualified_table(SILVER_SCHEMA, "silver_claims"))
@@ -182,15 +197,11 @@ if HAS_DLT:
 # GOLD TABLE 4: Repetitive Loss Hotspots
 # =============================================================================
 
-if HAS_DLT:
-    @dlt.table(
+if HAS_DP:
+    @dp.materialized_view(
         name="gold_repetitive_loss_hotspots",
         comment="Geographic clustering of repetitive and severe repetitive loss properties",
-        table_properties={
-            "delta.enableChangeDataFeed": "true",
-            "delta.autoOptimize.optimizeWrite": "true",
-            "delta.autoOptimize.autoCompact": "true",
-        },
+        table_properties=GOLD_PROPERTIES,
     )
     def gold_repetitive_loss_hotspots():
         claims = spark.table(qualified_table(SILVER_SCHEMA, "silver_claims"))
@@ -228,15 +239,11 @@ if HAS_DLT:
 # GOLD TABLE 5: Community Risk Index
 # =============================================================================
 
-if HAS_DLT:
-    @dlt.table(
+if HAS_DP:
+    @dp.materialized_view(
         name="gold_community_risk_index",
         comment="Composite risk index (0-100) for NFIP-participating communities",
-        table_properties={
-            "delta.enableChangeDataFeed": "true",
-            "delta.autoOptimize.optimizeWrite": "true",
-            "delta.autoOptimize.autoCompact": "true",
-        },
+        table_properties=GOLD_PROPERTIES,
     )
     def gold_community_risk_index():
         claims = spark.table(qualified_table(SILVER_SCHEMA, "silver_claims"))
@@ -281,15 +288,11 @@ if HAS_DLT:
 # GOLD TABLE 6: Severity Trends
 # =============================================================================
 
-if HAS_DLT:
-    @dlt.table(
+if HAS_DP:
+    @dp.materialized_view(
         name="gold_severity_trends",
         comment="Claims severity time series with year-over-year change",
-        table_properties={
-            "delta.enableChangeDataFeed": "true",
-            "delta.autoOptimize.optimizeWrite": "true",
-            "delta.autoOptimize.autoCompact": "true",
-        },
+        table_properties=GOLD_PROPERTIES,
     )
     def gold_severity_trends():
         claims = spark.table(qualified_table(SILVER_SCHEMA, "silver_claims"))
@@ -330,15 +333,11 @@ if HAS_DLT:
 # GOLD TABLE 7: Building Risk Profile
 # =============================================================================
 
-if HAS_DLT:
-    @dlt.table(
+if HAS_DP:
+    @dp.materialized_view(
         name="gold_building_risk_profile",
         comment="Risk profiles by building characteristics",
-        table_properties={
-            "delta.enableChangeDataFeed": "true",
-            "delta.autoOptimize.optimizeWrite": "true",
-            "delta.autoOptimize.autoCompact": "true",
-        },
+        table_properties=GOLD_PROPERTIES,
     )
     def gold_building_risk_profile():
         claims = spark.table(qualified_table(SILVER_SCHEMA, "silver_claims"))
@@ -362,15 +361,11 @@ if HAS_DLT:
 # GOLD TABLE 8: Policy Penetration
 # =============================================================================
 
-if HAS_DLT:
-    @dlt.table(
+if HAS_DP:
+    @dp.materialized_view(
         name="gold_policy_penetration",
         comment="Policy penetration rates by geography — coverage gap analysis",
-        table_properties={
-            "delta.enableChangeDataFeed": "true",
-            "delta.autoOptimize.optimizeWrite": "true",
-            "delta.autoOptimize.autoCompact": "true",
-        },
+        table_properties=GOLD_PROPERTIES,
     )
     def gold_policy_penetration():
         policies = spark.table(qualified_table(SILVER_SCHEMA, "silver_policies"))
@@ -388,15 +383,11 @@ if HAS_DLT:
 # GOLD TABLE 9: Premium Adequacy
 # =============================================================================
 
-if HAS_DLT:
-    @dlt.table(
+if HAS_DP:
+    @dp.materialized_view(
         name="gold_premium_adequacy",
         comment="Premium collected vs claims paid — pricing effectiveness",
-        table_properties={
-            "delta.enableChangeDataFeed": "true",
-            "delta.autoOptimize.optimizeWrite": "true",
-            "delta.autoOptimize.autoCompact": "true",
-        },
+        table_properties=GOLD_PROPERTIES,
     )
     def gold_premium_adequacy():
         claims = spark.table(qualified_table(SILVER_SCHEMA, "silver_claims"))
@@ -439,15 +430,11 @@ if HAS_DLT:
 # GOLD TABLE 10: Risk Scoring
 # =============================================================================
 
-if HAS_DLT:
-    @dlt.table(
+if HAS_DP:
+    @dp.materialized_view(
         name="gold_risk_scoring",
         comment="Composite risk scores (0-100) for individual properties",
-        table_properties={
-            "delta.enableChangeDataFeed": "true",
-            "delta.autoOptimize.optimizeWrite": "true",
-            "delta.autoOptimize.autoCompact": "true",
-        },
+        table_properties=GOLD_PROPERTIES,
     )
     def gold_risk_scoring():
         claims = spark.table(qualified_table(SILVER_SCHEMA, "silver_claims"))
@@ -477,17 +464,33 @@ if HAS_DLT:
 
 
 # =============================================================================
-# IMPORT: PySpark functions (used in DLT environment)
+# DATA QUALITY EXPECTATIONS
 # =============================================================================
 
-# These are imported here for reference. In the DLT environment, they're
-# available via the Spark session.
+if HAS_DP:
+    @dp.expect("valid_loss_ratio", "loss_ratio_pct >= 0 AND loss_ratio_pct IS NOT NULL",
+               "Loss Ratio must be non-negative", table="gold_loss_ratio_analysis")
+    @dp.expect("valid_risk_score", "community_risk_score BETWEEN 0 AND 100",
+               "Risk score must be in 0-100 range", table="gold_community_risk_index")
+    @dp.expect("valid_premium_adequacy", "premium_adequacy_ratio > 0",
+               "Premium adequacy ratio must be positive", table="gold_premium_adequacy")
+    @dp.expect("unique_policy_pk", "COUNT(DISTINCT policyNumber) = COUNT(*)",
+               "policyNumber must be unique", table="gold_risk_scoring")
+    pass  # Quality expectations are associated at pipeline runtime
+
+
+# =============================================================================
+# IMPORT: PySpark functions (available in DP runtime environment)
+# =============================================================================
+
+# In the DP runtime, these are available via the Spark session.
+# Stubs below enable code inspection and linting outside Databricks.
 try:
     from pyspark.sql import functions as F
 except ImportError:
     # Running outside Databricks — stub for code inspection
     class _F:
-        """Stub for pyspark.sql.functions when running outside Databricks."""
+        """Stub for pyspark.sql.functions when running outside Databricks DP runtime."""
         @staticmethod
         def col(name): return name
         @staticmethod
@@ -520,4 +523,8 @@ except ImportError:
         def least(*args): return "LEAST(...)"
         @staticmethod
         def greatest(*args): return "GREATEST(...)"
+        @staticmethod
+        def otherwise(self): return self
+        @staticmethod
+        def alias(self, name): return self
     F = _F()

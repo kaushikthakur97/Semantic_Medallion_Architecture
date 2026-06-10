@@ -1,10 +1,10 @@
 """
 =============================================================================
-DATABRICKS AGENT TOOLS — Unity Catalog Functions for AI Agents
+DATABRICKS AGENT TOOLS — Managed MCP / Unity Catalog Functions for AI Agents
 =============================================================================
 
 Python functions designed to be registered as Unity Catalog functions and
-exposed as tools to Databricks AI Agents (Compound AI / Mosaic AI).
+exposed as Managed MCP tools to Mosaic AI Agents (Databricks Agent Framework GA).
 
 These tools bridge the AI agent's natural language understanding to the
 Semantic Knowledge Space (SKS) RDF graph. The agent can:
@@ -15,17 +15,31 @@ Semantic Knowledge Space (SKS) RDF graph. The agent can:
   5. Validate SQL against semantic constraints
   6. Query the RDF graph directly via SPARQL
 
-Architecture:
-  User asks NL question → Agent calls these tools → Tools query SKS via SPARQL
-  → Agent uses results to generate correct SQL → Agent executes SQL → Returns answer
+Architecture (2026 Mosaic AI Agent Framework):
+  User asks NL question → AI Gateway routes to agent → Agent calls MCP tools
+  → Tools query SKS via SPARQL → Agent generates SQL → DBSQL MCP tool executes
+  → Results returned with business context
+
+Managed MCP (Model Context Protocol):
+  As of 2026, tools are exposed via Managed MCP servers — governed through
+  Unity Catalog permissions. The agent inherits the invoking user's UC
+  permissions automatically. No separate auth layer needed.
 
 Usage (in Databricks):
-  ALTER FUNCTION semantic_medallion.semantic.lookup_glossary OWNER TO agent;
+  -- Register as UC function (managed by Mosaic AI Agent Framework)
+  CREATE FUNCTION semantic_medallion.semantic.lookup_glossary(term STRING)
+  RETURNS STRING
+  LANGUAGE PYTHON
+  AS $$ ... $$;
+
+  -- Grant to agent (inherits user permissions at query time)
   GRANT EXECUTE ON FUNCTION semantic_medallion.semantic.lookup_glossary TO agent;
 
 References:
-  - Databricks Agents: https://docs.databricks.com/en/generative-ai/agents/index.html
-  - Unity Catalog Functions: https://docs.databricks.com/en/udf/unity-catalog.html
+  - Mosaic AI Agents: https://docs.databricks.com/en/generative-ai/agents/index.html
+  - Managed MCP: https://docs.databricks.com/en/generative-ai/mcp/index.html
+  - AI Gateway: https://docs.databricks.com/en/ai-gateway/index.html
+  - UC Functions: https://docs.databricks.com/en/udf/unity-catalog.html
 =============================================================================
 """
 

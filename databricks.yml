@@ -1,5 +1,5 @@
 # =============================================================================
-# DATABRICKS ASSET BUNDLE — Semantic Medallion Architecture
+# DECLARATIVE AUTOMATION BUNDLE — Semantic Medallion Architecture
 # =============================================================================
 #
 # Deploy the entire Semantic Medallion Architecture to a Databricks workspace
@@ -8,21 +8,28 @@
 #   databricks bundle deploy
 #   databricks bundle run semantic_medallion_pipeline
 #
+# > As of 2025, Databricks renamed "Asset Bundles" to "Declarative Automation
+# > Bundles". The new `engine: direct` option (CLI v0.295.0+) bypasses Terraform.
+# > This bundle targets DBR 17.3 LTS (Spark 4.0.0) — the current LTS as of
+# > June 2026. For bleeding edge, use DBR 18 Beta (Spark 4.1.0).
+#
 # Resources deployed:
 #   - Unity Catalog schemas (bronze, silver, gold, semantic)
-#   - Delta Live Tables pipeline (Bronze → Silver → Gold)
+#   - Lakeflow Declarative Pipeline (Bronze → Silver → Gold)
 #   - Databricks Workflow (8-task DAG with error handling)
-#   - AI Agent with Unity Catalog function tools
+#   - Model Serving Endpoint (Mosaic AI Agent)
+#   - Quality Monitors (Lakehouse Monitoring)
+#   - Volumes (RDF knowledge graph storage)
 #   - Notebooks for interactive exploration
 #
 # Prerequisites:
-#   - Databricks CLI (databricks) installed and configured
+#   - Databricks CLI (databricks) >= v0.295.0 installed and configured
 #   - Unity Catalog enabled on workspace
 #   - PAT token with CREATE CATALOG, CREATE SCHEMA, CREATE TABLE permissions
 #
 # References:
-#   - Asset Bundles: https://docs.databricks.com/en/dev-tools/bundles/index.html
-#   - DLT: https://docs.databricks.com/en/delta-live-tables/index.html
+#   - Declarative Automation Bundles: https://docs.databricks.com/en/dev-tools/bundles/index.html
+#   - Lakeflow DP: https://docs.databricks.com/en/ldp/index.html
 #   - Workflows: https://docs.databricks.com/en/workflows/index.html
 # =============================================================================
 
@@ -37,6 +44,14 @@ bundle:
 workspace:
   host: ${env.DATABRICKS_HOST}
   root_path: /Workspace/SemanticMedallion
+
+# ---------------------------------------------------------------------------
+# PERMISSIONS
+# ---------------------------------------------------------------------------
+
+permissions:
+  - level: CAN_MANAGE
+    group_name: data_engineers
 
 # ---------------------------------------------------------------------------
 # RESOURCES
@@ -77,12 +92,12 @@ resources:
         owner: ai_team
 
   # =========================================================================
-  # DELTA LIVE TABLES PIPELINE
+  # LAKEFLOW SPARK DECLARATIVE PIPELINE (formerly DLT)
   # =========================================================================
   pipelines:
-    semantic_medallion_dlt:
+    semantic_medallion_dp:
       name: semantic_medallion_gold_pipeline
-      description: "DLT pipeline for Bronze→Silver→Gold with auto-compaction and Change Data Feed"
+      description: "Lakeflow DP pipeline for Bronze→Silver→Gold with auto-compaction and Change Data Feed"
       target: semantic_medallion
       continuous: false
       development: true
@@ -110,11 +125,52 @@ resources:
           max_workers: 4
         node_type_id: Standard_DS3_v2
         driver_node_type_id: Standard_DS3_v2
-        spark_version: "15.4.x-scala2.12"
+        # DBR 17.3 LTS — Spark 4.0.0, supported through Oct 2028
+        spark_version: "17.3.x-scala2.12"
         spark_conf:
           spark.databricks.delta.optimizeWrite.enabled: "true"
           spark.databricks.delta.autoCompact.enabled: "true"
           spark.databricks.delta.properties.defaults.enableChangeDataFeed: "true"
+
+  # =========================================================================
+  # UNITY CATALOG VOLUMES (for RDF knowledge graph storage)
+  # =========================================================================
+  volumes:
+    semantic_graphs:
+      catalog_name: semantic_medallion
+      schema_name: semantic
+      name: semantic_graphs
+      volume_type: MANAGED
+      comment: "RDF knowledge graph storage — Turtle, JSON-LD, Parquet exports"
+
+  # =========================================================================
+  # MODEL SERVING ENDPOINT (Mosaic AI Agent)
+  # =========================================================================
+  model_serving_endpoints:
+    semantic_medallion_agent:
+      name: semantic_medallion_agent_endpoint
+      config:
+        served_entities:
+          - name: semantic_medallion_agent_model
+            entity_name: semantic_medallion.semantic.semantic_medallion_agent
+            entity_version: "1"
+            workload_size: Small
+            scale_to_zero_enabled: true
+      rate_limits:
+        - calls: 100
+          renewal_period: MINUTE
+
+  # =========================================================================
+  # QUALITY MONITORS (Lakehouse Monitoring on Gold tables)
+  # =========================================================================
+  quality_monitors:
+    gold_quality_monitor:
+      table_name: semantic_medallion.gold.gold_loss_ratio_analysis
+      assets_dir: /Workspace/SemanticMedallion/monitoring
+      output_schema_name: semantic_medallion.semantic
+      profile_type: TimeSeries
+      granularities: ["1 day"]
+      slicing_columns: ["state", "ratedFloodZone"]
 
   # =========================================================================
   # DATABRICKS WORKFLOW (8-task DAG)
@@ -163,8 +219,8 @@ resources:
           description: "Compute all 10 Gold layer business aggregates and KPIs"
           depends_on:
             - task_key: 02_silver_quality
-          dbt_task:
-            pipeline_id: semantic_medallion_gold_pipeline
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.semantic_medallion_dp.id}
           timeout_seconds: 3600
           max_retries: 2
 
@@ -178,7 +234,7 @@ resources:
           max_retries: 2
 
         - task_key: 05_ai_context
-          description: "Build compressed AI context from semantic layer for agent injection"
+          description: "Build compressed AI context from SKS for agent injection"
           depends_on:
             - task_key: 04_semantic_knowledge_space
           notebook_task:
@@ -186,12 +242,21 @@ resources:
           timeout_seconds: 600
           max_retries: 2
 
-        - task_key: 06_quality_report
-          description: "Generate cross-layer data quality dashboard with SHACL validation"
+        - task_key: 06_agent_deploy
+          description: "Deploy Mosaic AI Agent with latest SKS context to Model Serving"
           depends_on:
             - task_key: 05_ai_context
           notebook_task:
-            notebook_path: /Workspace/SemanticMedallion/notebooks/06_quality_dashboard
+            notebook_path: /Workspace/SemanticMedallion/notebooks/06_deploy_agent
+          timeout_seconds: 600
+          max_retries: 1
+
+        - task_key: 07_quality_report
+          description: "Generate cross-layer data quality dashboard with SHACL validation"
+          depends_on:
+            - task_key: 06_agent_deploy
+          notebook_task:
+            notebook_path: /Workspace/SemanticMedallion/notebooks/07_quality_dashboard
           timeout_seconds: 600
           max_retries: 1
 
@@ -203,15 +268,7 @@ resources:
         - name: unity_catalog_name
           default: "semantic_medallion"
         - name: ai_model
-          default: "databricks-claude-sonnet-4"
-
-  # =========================================================================
-  # NOTEBOOKS
-  # =========================================================================
-  notebooks:
-    setup_unity_catalog:
-      path: databricks/notebooks/00_setup_unity_catalog.py
-      target_path: /Workspace/SemanticMedallion/notebooks/00_setup_unity_catalog
+          default: "databricks-claude-sonnet-4-6"
 
 # ---------------------------------------------------------------------------
 # TARGETS
@@ -219,15 +276,17 @@ resources:
 
 targets:
   dev:
+    mode: development
+    default: true
     workspace:
       host: ${env.DATABRICKS_HOST}
-    default: true
 
   prod:
+    mode: production
     workspace:
       host: ${env.DATABRICKS_HOST}
     resources:
       pipelines:
-        semantic_medallion_dlt:
+        semantic_medallion_dp:
           development: false
           continuous: false

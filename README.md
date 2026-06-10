@@ -38,13 +38,14 @@ The **Semantic Medallion Architecture** extends Databricks' classic Bronze→Sil
 └────────────────────┬─────────────────────────────────────────┘
                      │
 ┌────────────────────▼─────────────────────────────────────────┐
-│               AI AGENT (Databricks Compound AI)               │
+│               AI AGENT (Mosaic AI Agent Framework GA)         │
 │  Tools: lookup_glossary(), get_metric_formula(),              │
 │         resolve_code(), find_join_path(), list_datasets()     │
+│  Managed MCP + AI Gateway + Lakebase memory                  │
 │  Flow: Question → Glossary Lookup → Formula Retrieval        │
-│        → SQL Generation → Validation → Execution             │
+│        → SQL Generation → Validation → DBSQL Execution       │
 └────────────────────┬─────────────────────────────────────────┘
-                     │ queries via Unity Catalog Functions
+                     │ Managed MCP tools (Unity Catalog governed)
 ┌────────────────────▼─────────────────────────────────────────┐
 │           SEMANTIC KNOWLEDGE SPACE (SKS)                       │
 │  Unity Catalog Schema: semantic_medallion.semantic             │
@@ -58,7 +59,7 @@ The **Semantic Medallion Architecture** extends Databricks' classic Bronze→Sil
 │  │ • SPARQL Engine — 30+ pre-built queries              │    │
 │  └──────────────────────────────────────────────────────┘    │
 └────────────────────┬─────────────────────────────────────────┘
-                     │ reads/writes via Delta Live Tables
+                     │ reads/writes via Lakeflow Declarative Pipelines
 ┌────────────────────▼─────────────────────────────────────────┐
 │                  GOLD LAYER (10 Tables)                        │
 │  Unity Catalog: semantic_medallion.gold.*                      │
@@ -91,20 +92,24 @@ The **Semantic Medallion Architecture** extends Databricks' classic Bronze→Sil
 |---|---|---|
 | **[maplib](https://pypi.org/project/maplib/)** | RDF knowledge graph engine (Rust) | All-in-one: OTTR templates, SPARQL, SHACL, Turtle/JSON-LD/Parquet export. 47-182× faster than alternatives. One compact library instead of 5+ (rdflib, SPARQLWrapper, OWL-RL, etc.) |
 | **[Polars](https://pola.rs/)** | DataFrame library (Rust) | maplib's native DataFrame engine. Faster than Pandas, Arrow-native. |
-| **[PySpark](https://spark.apache.org/docs/latest/api/python/)** | Distributed data processing | Native Databricks engine for Delta Lake operations |
+| **[PySpark](https://spark.apache.org/docs/latest/api/python/)** | Distributed data processing (Spark 4.0+) | Native Databricks engine for Delta Lake operations |
 | **[Delta Lake](https://delta.io/)** | ACID storage layer | Foundation of the medallion pattern — time travel, schema enforcement, auto-compaction |
 | **[pyshacl](https://github.com/RDFLib/pySHACL)** | SHACL validation | Validates RDF graph quality (complements maplib's enterprise SHACL) |
+| **[MLflow 3](https://mlflow.org/)** | GenAI-native lifecycle & tracing | Agent evaluation (CLEARS), tracing, model registry |
 
-### Databricks-Native Features
+### Databricks-Native Features (June 2026)
 
 | Feature | What It Does | Where Used |
 |---|---|---|
 | **Unity Catalog** | Data + AI governance | All tables in `semantic_medallion.{bronze,silver,gold,semantic}` |
-| **Delta Live Tables (DLT)** | Declarative ETL pipelines | Bronze→Silver→Gold with auto-dependency resolution |
+| **Lakeflow Spark Declarative Pipelines** | Declarative ETL pipelines (formerly DLT) | Bronze→Silver→Gold with auto-dependency resolution |
 | **Databricks Workflows** | Orchestration DAG | 8-task pipeline with error handling and retries |
-| **AI Functions** (`ai_query()`) | LLM-in-SQL | Natural language to SQL generation |
-| **Compound AI Agents** | Autonomous AI tools | Agents query SKS via Unity Catalog functions |
-| **Asset Bundles (DAB)** | Infrastructure-as-code | `databricks bundle deploy` — single command deployment |
+| **AI Gateway** | Single control plane for model/tool calls | Routing, rate limiting, PII detection, guardrails |
+| **Managed MCP** | Model Context Protocol — governed tool surface | Agent tools exposed via UC permissions |
+| **Mosaic AI Agent Framework** | Production AI agent authoring & deployment | `databricks.agents.deploy()` — single-call deploy |
+| **Lakebase** | Persistent agent memory (Delta-backed) | Conversation history, workflow state in the lakehouse |
+| **Declarative Automation Bundles** | Infrastructure-as-code (formerly DAB) | `databricks bundle deploy` — single command deployment |
+| **MLflow 3 Tracing** | GenAI-native observability | Cross-platform agent tracing, CLEARS evaluation |
 | **Auto-Compaction** | Automatic small file merging | All Delta tables with `delta.autoOptimize.autoCompact` |
 | **Change Data Feed (CDC)** | Row-level change tracking | All tables with `delta.enableChangeDataFeed` |
 
@@ -141,18 +146,22 @@ The **Semantic Medallion Architecture** extends Databricks' classic Bronze→Sil
 | **Premium Adequacy** | How well premiums cover expected losses. Ratio > 1.0 = rates are adequate |
 | **Policy Penetration** | Percentage of eligible properties that carry flood insurance |
 
-### Databricks Terms
+### Databricks Terms (June 2026)
 
 | Term | Definition |
 |---|---|
-| **Medallion Architecture** | Data organization: Bronze (raw), Silver (validated), Gold (aggregated). Extended here with Semantic layer |
-| **Unity Catalog (UC)** | Databricks' governance platform — manages catalogs, schemas, tables, functions, and permissions |
-| **Delta Live Tables (DLT)** | Declarative pipeline framework — you define the output, Databricks handles the execution |
-| **Asset Bundle (DAB)** | Infrastructure-as-code — define all resources in YAML, deploy with one command |
-| **AI Functions** | `ai_query()` — call LLMs directly from SQL in a Databricks notebook |
-| **Compound AI Agent** | Autonomous AI that uses tools (Unity Catalog functions) to reason, plan, and execute |
+| **Medallion Architecture** | Data organization: Bronze (raw), Silver (validated), Gold (aggregated). Extended here with Semantic Knowledge Space |
+| **Unity Catalog (UC)** | Databricks' governance platform — manages catalogs, schemas, tables, volumes, functions, and permissions |
+| **Lakeflow Spark Declarative Pipelines** | Declarative pipeline framework (formerly Delta Live Tables / DLT). API: `from pyspark import pipelines as dp` with `@dp.materialized_view()` |
+| **Declarative Automation Bundle** | Infrastructure-as-code (formerly Asset Bundles / DAB) — define all resources in YAML, deploy with `databricks bundle deploy` |
+| **AI Gateway** | Single control plane for all model and tool calls — routing, rate limiting, PII detection, guardrails, usage tracking |
+| **Managed MCP** | Model Context Protocol — governed tool exposure via Unity Catalog. Agent inherits user's UC permissions automatically |
+| **Mosaic AI Agent Framework** | Production AI agent platform — `databricks.agents.deploy()` deploys to Model Serving with one call |
+| **Lakebase** | Persistent agent memory stored in Delta tables — conversation history and workflow state in the lakehouse |
+| **MLflow 3** | GenAI-native lifecycle management — agent tracing, CLEARS evaluation, model registry |
+| **CLEARS** | Standardized 6-dimension evaluation: Correctness, Latency, Execution, Adherence, Relevance, Safety |
 | **Change Data Feed (CDC)** | Tracks every row-level change in a Delta table for incremental processing |
-| **Auto-Compaction** | Automatically merges small files into larger ones for query performance |
+| **Auto-Compaction** | Automatically merges small Delta files into larger ones for query performance |
 
 ---
 
@@ -162,12 +171,12 @@ The **Semantic Medallion Architecture** extends Databricks' classic Bronze→Sil
 Semantic_Medallion_Architecture/
 │
 ├── .env                                    # Databricks credentials (workspace URL + PAT)
-├── databricks.yml                          # Asset Bundle — deploy with `databricks bundle deploy`
-├── requirements.txt                        # Python dependencies (maplib, pyspark, polars, etc.)
+├── databricks.yml                          # Declarative Automation Bundle — deploy with `databricks bundle deploy`
+├── requirements.txt                        # Python dependencies (maplib, pyspark 4.0+, polars, etc.)
 ├── README.md                               # You are here
 │
 ├── config/                                 # CONFIGURATION (single source of truth)
-│   ├── settings.py                         # All configs: Databricks, FEMA, Spark, IRIs, maplib, AI Agent
+│   ├── settings.py                         # All configs: Databricks, FEMA, Spark 4.0, IRIs, maplib, AI Agent
 │   └── code_mappings.py                    # SME-authored: Flood zone codes -> meanings, CRS classes, etc.
 │
 ├── semantic/                               # SEMANTIC KNOWLEDGE SPACE (maplib-powered)
@@ -176,13 +185,13 @@ Semantic_Medallion_Architecture/
 │   ├── sparql_queries.py                   # 30+ pre-built SPARQL queries for common lookups
 │   └── shacl_shapes.py                     # SHACL validation shapes (pyshacl)
 │
-├── gold/                                   # GOLD LAYER (real Spark aggregations)
+├── gold/                                   # GOLD LAYER (real Spark 4.0 aggregations)
 │   ├── risk_scoring_engine.py              # Composite risk scoring (0-100) with weighted factors
-│   └── dlt_gold_pipeline.py                # Delta Live Tables pipeline - all 10 Gold tables
+│   └── dlt_gold_pipeline.py                # Lakeflow DP pipeline (dp API) — all 10 Gold tables
 │
-├── ai_interface/                           # AI INTERFACE LAYER
-│   ├── databricks_agent.py                 # Databricks Compound AI Agent definition
-│   ├── agent_tools.py                      # 8 Unity Catalog functions as Agent tools
+├── ai_interface/                           # AI INTERFACE LAYER (Mosaic AI Agent Framework)
+│   ├── databricks_agent.py                 # Mosaic AI Agent (Managed MCP + Lakebase + AI Gateway)
+│   ├── agent_tools.py                      # 8 Managed MCP tools (Unity Catalog Functions)
 │   └── query_engine.py                     # NL->SQL engine (Anthropic API + semantic context)
 │
 ├── bronze/                                 # BRONZE LAYER
@@ -258,7 +267,7 @@ GROUP BY state
 ORDER BY loss_ratio_pct DESC;
 ```
 
-**What happens**: The DLT pipeline in `gold/dlt_gold_pipeline.py` computes all 10 Gold tables from Silver data using Spark SQL aggregations with window functions, percentiles, and multi-table joins. All tables have auto-compaction and CDC enabled.
+**What happens**: The Lakeflow Declarative Pipeline in `gold/dlt_gold_pipeline.py` (using `@dp.materialized_view()`) computes all 10 Gold tables from Silver data using Spark SQL aggregations with window functions, percentiles, and multi-table joins. All tables have auto-compaction and CDC enabled. Built on Spark 4.0+ (DBR 17.3 LTS).
 
 **10 Gold Tables**:
 
@@ -349,11 +358,11 @@ Composite Risk Score| 0.40*flood_zone + 0.30*elevation + 0.20*loss_history + 0.1
 
 ---
 
-### Step 5: AI Agent — Natural Language Querying
+### Step 5: AI Agent — Natural Language Querying (Mosaic AI Agent Framework GA)
 
 ```python
 # User asks: "What was the loss ratio in Florida for 2024?"
-# The AI Agent uses these tools automatically:
+# The Mosaic AI Agent uses Managed MCP tools automatically:
 
 # Tool 1: Understand the question
 result = lookup_glossary("Loss Ratio")
@@ -379,8 +388,13 @@ result = validate_sql_against_semantics("""
 """)
 # -> "Valid: 2 tables found, 1 metric detected"
 
-# Agent executes the SQL and returns:
+# Agent executes SQL via DBSQL Managed MCP tool and returns:
 # "Florida's loss ratio for 2024 was 78.3%, indicating profitable underwriting."
+
+# Deploy the agent to Model Serving (single command):
+from ai_interface.databricks_agent import deploy_agent
+deployment = deploy_agent()
+print(f"Agent endpoint: {deployment.query_endpoint}")
 ```
 
 **8 Agent Tools**:
@@ -425,11 +439,13 @@ databricks bundle run semantic_medallion_pipeline
 
 | Resource | Purpose |
 |---|---|
-| Unity Catalog `semantic_medallion` | Data governance catalog |
+| Unity Catalog `semantic_medallion` | Data + AI governance catalog |
 | Schemas: `bronze`, `silver`, `gold`, `semantic` | Medallion layer isolation |
-| DLT Pipeline | Bronze->Silver->Gold automation |
+| Unity Catalog Volume: `semantic_graphs` | RDF knowledge graph storage (Turtle, Parquet) |
+| Lakeflow DP Pipeline | Bronze→Silver→Gold automation (was DLT) |
 | Workflow (8 tasks) | End-to-end orchestration with retries |
-| AI Agent + 8 tools | Natural language querying |
+| Model Serving Endpoint | Mosaic AI Agent with 8 Managed MCP tools |
+| Quality Monitors | Lakehouse Monitoring on Gold tables |
 | Notebooks | Interactive exploration |
 
 ### Pipeline Schedule
@@ -526,17 +542,17 @@ pytest tests/ --cov=semantic --cov=ai_interface --cov-report=html
 
 ## Why This Is Unique in the Industry
 
-1. **First Semantic Medallion**: Extends the Databricks medallion pattern with a formal W3C semantic layer. Not just metadata -- an actual queryable RDF knowledge graph.
+1. **First Semantic Medallion**: Extends the Databricks medallion pattern with a formal W3C semantic layer. Not just metadata — an actual queryable RDF knowledge graph with SPARQL endpoint.
 
 2. **maplib-powered**: Uses the fastest RDF engine available (Rust + Apache Arrow). One library replaces rdflib + SPARQLWrapper + OWL-RL + manual serialization.
 
-3. **AI-Native**: The SKS teaches AI agents what data means. Business users ask questions in English -- the agent uses semantic tools to find the right tables, formulas, and joins automatically.
+3. **AI-Native (Mosaic AI Agent Framework GA)**: The SKS teaches AI agents what data means. Business users ask questions in English — the agent uses Managed MCP tools to find the right tables, formulas, and joins automatically. Lakebase provides persistent memory across conversations.
 
-4. **Sellable to Any Domain**: Swap `config/code_mappings.py` and the 10 Gold table definitions, and the framework works for healthcare, manufacturing, finance, supply chain -- any industry with structured data and coded values.
+4. **Sellable to Any Domain**: Swap `config/code_mappings.py` and the 10 Gold table definitions, and the framework works for healthcare, manufacturing, finance, supply chain — any industry with structured data and coded values.
 
-5. **Production-Grade**: Auto-compaction, Change Data Feed, Unity Catalog governance, DLT with incremental refresh, checkpointing, metadata drift detection -- everything you need to run at scale.
+5. **Production-Grade (June 2026)**: Auto-compaction, CDC, Unity Catalog governance, Lakeflow DP with incremental refresh, MLflow 3 tracing, CLEARS evaluation, AI Gateway with PII detection and guardrails — everything you need to run at scale.
 
-6. **W3C Standards-Compliant**: SKOS for glossaries, DCAT for datasets, PROV for provenance, OTTR for mappings, SHACL for validation. Not a proprietary format -- interoperable with enterprise knowledge graph systems.
+6. **W3C Standards-Compliant**: SKOS for glossaries, DCAT for datasets, PROV for provenance, OTTR for mappings, SHACL for validation. Not a proprietary format — interoperable with enterprise knowledge graph systems.
 
 ---
 
@@ -546,7 +562,7 @@ The framework is domain-agnostic by design. To adapt for a new domain:
 
 1. **Update `config/code_mappings.py`**: Replace FEMA flood zone mappings with your domain's code dictionaries (e.g., ICD-10 codes for healthcare, NAICS for manufacturing).
 
-2. **Update Gold table definitions**: Replace the 10 NFIP-specific Gold tables in `gold/dlt_gold_pipeline.py` with your domain's aggregation logic.
+2. **Update Gold table definitions**: Replace the 10 NFIP-specific Gold tables in `gold/dlt_gold_pipeline.py` with your domain's aggregation logic. Uses the Lakeflow DP API (`@dp.materialized_view()`).
 
 3. **Update metrics catalog**: Replace NFIP KPIs in `semantic/knowledge_graph_builder.py`'s `METRICS_CATALOG` with your domain's metrics.
 
@@ -562,8 +578,10 @@ The OTTR templates, maplib engine, SPARQL query library, SHACL shapes, and Agent
 
 - Python 3.10+
 - Databricks workspace with Unity Catalog
-- Databricks Runtime 15.4+ (for DLT, AI Functions)
-- PAT token with CREATE CATALOG, CREATE SCHEMA, CREATE TABLE permissions
+- Databricks Runtime 17.3 LTS+ (Spark 4.0.0, supported through Oct 2028)
+- DBR 18 Beta (Spark 4.1.0) for latest features
+- Databricks CLI >= v0.295.0 (for Declarative Automation Bundles)
+- PAT token with CREATE CATALOG, CREATE SCHEMA, CREATE TABLE, CREATE FUNCTION, CREATE VOLUME permissions
 
 ---
 

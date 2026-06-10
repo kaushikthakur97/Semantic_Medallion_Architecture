@@ -1,52 +1,57 @@
 # =============================================================================
-# Semantic Medallion Architecture — Python Dependencies (v2.0)
+# Semantic Medallion Architecture — Python Dependencies (v2.1 — June 2026)
 # =============================================================================
 #
-# v2.0 replaces rdflib+owlrl with maplib — a single Rust-backed library
-# that bundles OTTR mapping, SPARQL, SHACL, and Turtle/JSON-LD serialization.
-# Fewer dependencies, 47-182× faster, compact code.
+# v2.1 updates all dependencies to current June 2026 versions:
+#   - Spark 4.0.0 (DBR 17.3 LTS) / Spark 4.1.0 (DBR 18 Beta)
+#   - Mosaic AI Agent Framework GA (databricks-agents >= 1.0.0)
+#   - MLflow 3 for GenAI tracing & CLEARS evaluation
+#   - maplib remains the core RDF engine (compact, Rust-backed)
 
-# Core data processing
-pyspark>=3.5.0,<4.0.0
-delta-spark>=3.1.0
-pandas>=2.0.0
-polars>=1.0.0
+# Core data processing (Spark 4.0+ for DBR 17.3 LTS)
+pyspark>=4.0.0,<4.2.0
+delta-spark>=3.3.0
+pandas>=2.2.0
+polars>=1.8.0
 pyarrow>=23.0.0
 
 # API & HTTP
-requests>=2.31.0
-httpx>=0.25.0
+requests>=2.32.0
+httpx>=0.28.0
 
 # Databricks connectivity
-databricks-sdk>=0.30.0
-databricks-connect>=14.0.0
+databricks-sdk>=0.40.0
+databricks-connect>=15.0.0
 
 # Semantic Knowledge Space (SKS) — maplib replaces rdflib, owlrl, SPARQLWrapper
 # All-in-one: OTTR templates, SPARQL engine, SHACL, Turtle/JSON-LD, Parquet export
 maplib>=0.20.0
 
-# SHACL validation (supplementary to maplib’s built-in SHACL)
-pyshacl>=0.25.0
+# SHACL validation (supplementary to maplib's built-in SHACL)
+pyshacl>=0.26.0
 
 # Data quality & validation
-great-expectations>=0.18.0
-pydantic>=2.0.0
+great-expectations>=1.0.0
+pydantic>=2.10.0
 
-# AI / LLM integration — Databricks AI Functions + Agents
-openai>=1.0.0
-anthropic>=0.30.0
-databricks-agents>=0.1.0
+# AI / LLM integration — Mosaic AI Agent Framework GA + AI Gateway
+openai>=1.60.0
+anthropic>=0.50.0
+databricks-agents>=1.0.0
+
+# MLflow 3 — GenAI-native tracing, CLEARS evaluation
+mlflow>=3.0.0
 
 # Rich terminal output
-rich>=13.0.0
+rich>=13.9.0
 
 # YAML for configuration
 pyyaml>=6.0
 
 # Jupyter / notebook (for Databricks compatibility)
-ipython>=8.0.0
-nbformat>=5.0.0
+ipython>=8.30.0
+nbformat>=5.10.0
 
 # Utilities
 python-dotenv>=1.0.0
-tqdm>=4.65.0
+tqdm>=4.67.0
