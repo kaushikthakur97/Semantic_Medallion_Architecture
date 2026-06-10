@@ -51,35 +51,6 @@ The **Semantic Medallion Architecture** extends Databricks' classic Bronze→Sil
 
 ---
 
-## Quick Start
-
-```bash
-# 1. Clone the repo
-git clone https://github.com/kaushikthakur97/Semantic_Medallion_Architecture.git
-cd Semantic_Medallion_Architecture
-
-# 2. Set your Databricks credentials
-echo "https://your-workspace.cloud.databricks.com/?o=YOUR_WORKSPACE_ID" > .env
-echo "dapi_your_pat_token_here" >> .env
-
-# 3. Install dependencies
-pip install -r requirements.txt
-
-# 4. Run the full pipeline locally (no Databricks needed — uses local Delta Lake)
-python -m orchestration.pipeline_runner
-
-# 5. Run the test suite (239 tests)
-pytest tests/ -v
-
-# 6. Deploy to Databricks
-databricks bundle deploy
-databricks bundle run semantic_medallion_pipeline
-```
-
-> 💡 **Local mode**: The entire pipeline runs locally without a Databricks workspace. maplib, PySpark, and local Delta Lake handle everything end-to-end. Steps 5-6 (bundle deploy + agent) require a Databricks workspace.
-
----
-
 ## Architecture Diagram
 
 ```
@@ -299,6 +270,35 @@ databricks bundle run semantic_medallion_pipeline
 │                                                                                       │
 └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
+---
+
+## Quick Start
+
+```bash
+# 1. Clone the repo
+git clone https://github.com/kaushikthakur97/Semantic_Medallion_Architecture.git
+cd Semantic_Medallion_Architecture
+
+# 2. Set your Databricks credentials
+echo "https://your-workspace.cloud.databricks.com/?o=YOUR_WORKSPACE_ID" > .env
+echo "dapi_your_pat_token_here" >> .env
+
+# 3. Install dependencies
+pip install -r requirements.txt
+
+# 4. Run the full pipeline locally (no Databricks needed — uses local Delta Lake)
+python -m orchestration.pipeline_runner
+
+# 5. Run the test suite (239 tests)
+pytest tests/ -v
+
+# 6. Deploy to Databricks
+databricks bundle deploy
+databricks bundle run semantic_medallion_pipeline
+```
+
+> 💡 **Local mode**: The entire pipeline runs locally without a Databricks workspace. maplib, PySpark, and local Delta Lake handle everything end-to-end. Steps 5-6 (bundle deploy + agent) require a Databricks workspace.
+
 
 ---
 
