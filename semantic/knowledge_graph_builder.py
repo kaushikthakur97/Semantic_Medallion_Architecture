@@ -51,6 +51,7 @@ from semantic.maplib_engine import (
     create_code_concept_template,
     create_relationship_template,
 )
+from semantic.iri_minting import IRIMinter, EntityType, NAMESPACES as IRI_NAMESPACES
 
 logger = logging.getLogger(__name__)
 
@@ -729,6 +730,101 @@ def _build_default_glossary() -> List[Dict[str, str]]:
             "concept_scheme": scheme,
         },
     ]
+
+
+# =============================================================================
+# AUTO-MINTING — Generate catalogs from IRIMinter (Architectural Fix)
+# =============================================================================
+
+def auto_mint_gold_table_catalog(table_names: List[str],
+                                 titles: Optional[Dict[str, str]] = None,
+                                 descriptions: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
+    """
+    Auto-generate the GOLD_TABLE_CATALOG using IRIMinter instead of
+    hand-coded IRI strings. This replaces the hardcoded catalog above.
+
+    Args:
+        table_names: List of Gold table names (e.g., ["gold_claim_summary", ...])
+        titles: Optional dict mapping table_name → human-readable title
+        descriptions: Optional dict mapping table_name → description
+
+    Returns:
+        List of dataset catalog entries with auto-minted IRIs
+    """
+    minter = IRIMinter()
+    titles = titles or {}
+    descriptions = descriptions or {}
+
+    catalog = []
+    for name in table_names:
+        iri = minter.mint_dataset(name)
+        catalog.append({
+            "iri": iri.full_iri,
+            "title": titles.get(name, name.replace("_", " ").title()),
+            "description": descriptions.get(name, f"Gold table: {name}"),
+            "table_name": name,
+        })
+
+    logger.info("Auto-minted %d Gold table dataset IRIs", len(catalog))
+    return catalog
+
+
+def auto_mint_metrics_catalog(metric_defs: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """
+    Auto-generate the METRICS_CATALOG using IRIMinter.
+
+    Args:
+        metric_defs: List of metric definition dicts with keys:
+            pref_label, definition, formula_sql, unit
+
+    Returns:
+        List of metric catalog entries with auto-minted IRIs
+    """
+    minter = IRIMinter()
+
+    catalog = []
+    for m in metric_defs:
+        iri = minter.mint_metric(m["pref_label"])
+        catalog.append({
+            "iri": iri.full_iri,
+            "pref_label": m["pref_label"],
+            "definition": m["definition"],
+            "formula_sql": m["formula_sql"],
+            "unit": m.get("unit", ""),
+        })
+
+    logger.info("Auto-minted %d metric IRIs", len(catalog))
+    return catalog
+
+
+def auto_mint_relationships(relationships: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """
+    Auto-generate ENTITY_RELATIONSHIPS using IRIMinter.
+
+    Args:
+        relationships: List of relationship dicts with keys:
+            source_entity, target_entity, join_condition, cardinality
+
+    Returns:
+        List of relationship entries with auto-minted IRIs
+    """
+    minter = IRIMinter()
+
+    catalog = []
+    for rel in relationships:
+        source_name = rel["source_entity"].split("/")[-1]
+        target_name = rel["target_entity"].split("/")[-1]
+        iri = minter.mint_relationship(source_name, target_name)
+        catalog.append({
+            "iri": iri.full_iri,
+            "source_entity": rel["source_entity"],
+            "target_entity": rel["target_entity"],
+            "join_condition": rel["join_condition"],
+            "cardinality": rel["cardinality"],
+        })
+
+    logger.info("Auto-minted %d relationship IRIs", len(catalog))
+    return catalog
 
 
 # =============================================================================

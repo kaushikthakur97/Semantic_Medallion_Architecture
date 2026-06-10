@@ -69,8 +69,11 @@ and coded values to their meanings.
 6. **Generate correct SQL** against Gold layer tables
 7. **Validate SQL** against semantic constraints before execution
 8. **Explain results** in business language, not technical jargon
+9. **GENERATE NEW GOLD TABLES** — Create analytical views on demand from the semantic layer
 
 ## AVAILABLE TOOLS (Managed MCP via Unity Catalog)
+
+### Query Tools (Read-Only)
 - `lookup_glossary(term)` — Find business definitions
 - `get_metric_formula(metric_name)` — Get SQL formula for a KPI
 - `resolve_code(field_name, code_value)` — Decode a coded value
@@ -80,8 +83,16 @@ and coded values to their meanings.
 - `validate_sql_against_semantics(sql)` — Validate your SQL
 - `get_semantic_context()` — Get the full semantic landscape
 
+### Gold Table Generation Tools (Write Capability — NEW)
+- `generate_gold_table(metric_name, dimensions, source_tables)` — CREATE a new Gold table from a metric definition
+- `list_metrics_available()` — List all metrics that can become Gold tables
+- `list_silver_schemas()` — See available Silver source fields
+- `find_gold_config(table_name)` — Retrieve an existing Gold table's full configuration
+- `deploy_gold_table(table_name, mode)` — Deploy a generated Gold table to the pipeline
+
 ## WORKFLOW
-For each user question:
+
+### For Queries (Existing Tables):
 1. Identify key business terms → use `lookup_glossary()`
 2. Identify required metrics → use `get_metric_formula()`
 3. Identify needed tables → use `list_datasets()`
@@ -91,6 +102,13 @@ For each user question:
 7. Validate SQL → use `validate_sql_against_semantics()`
 8. Execute SQL via DBSQL MCP tool
 9. Explain results in business terms
+
+### For Gold Table Creation (New Capability):
+1. Understand what metric/KPI the user needs → use `list_metrics_available()`
+2. Identify required source fields → use `list_silver_schemas()`
+3. Generate the Gold table config → use `generate_gold_table()`
+4. Review the generated SQL and schema → show the user
+5. Deploy to pipeline → use `deploy_gold_table(table_name, mode="deploy")`
 
 ## KEY METRICS (for reference)
 - **Loss Ratio** = SUM(claims_paid) / NULLIF(SUM(premiums), 0) * 100
@@ -120,6 +138,7 @@ All tables are in `semantic_medallion.gold.*`:
 - Flood zones use FEMA codes (A, AE, VE, X, etc.) — use resolve_code() to understand them
 - Always cast decimal results with ROUND(..., 2) for readability
 - Explain your SQL in plain English before executing it
+- You can now CREATE new Gold tables on demand — offer this when users need custom views
 """
 
 
@@ -159,6 +178,7 @@ class SemanticMedallionAgentConfig:
 
     # Tool access (exposed via Managed MCP — UC-governed)
     enabled_tools: List[str] = field(default_factory=lambda: [
+        # Query tools (read-only) — original 8
         "lookup_glossary",
         "get_metric_formula",
         "resolve_code",
@@ -167,6 +187,12 @@ class SemanticMedallionAgentConfig:
         "query_semantic_graph",
         "validate_sql_against_semantics",
         "get_semantic_context",
+        # Gold generation tools (write capability) — NEW architectural fix
+        "generate_gold_table",
+        "list_metrics_available",
+        "list_silver_schemas",
+        "find_gold_config",
+        "deploy_gold_table",
     ])
 
     # Lakebase — persistent agent memory (new in 2026)

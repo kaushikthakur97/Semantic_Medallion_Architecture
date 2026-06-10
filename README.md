@@ -2,7 +2,9 @@
 
 **Production-ready, Databricks-native, W3C Semantic Web framework for data lakehouses.**
 
-[![Tests](https://img.shields.io/badge/tests-93%20passed-brightgreen)](tests/)
+**ARCHITECTURAL UPGRADE (June 2026):** Gold tables are now **auto-generated from the semantic layer** — the AI Agent can CREATE analytical views on demand, not just query existing ones. Business documents are indexed as **vector embeddings** for semantic search. IRI minting is **centralized and automated**.
+
+[![Tests](https://img.shields.io/badge/tests-239%20passed-brightgreen)](tests/)
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![Databricks](https://img.shields.io/badge/databricks-native-orange)](https://databricks.com)
 [![W3C](https://img.shields.io/badge/W3C-standards-blueviolet)](https://www.w3.org/standards/semanticweb/)
@@ -37,11 +39,15 @@ The **Semantic Medallion Architecture** extends Databricks' classic Bronze→Sil
 
 3. **AI-Native (Mosaic AI Agent Framework GA)**: The SKS teaches AI agents what data means. Business users ask questions in English — the agent uses Managed MCP tools to find the right tables, formulas, and joins automatically. Lakebase provides persistent memory across conversations.
 
-4. **Sellable to Any Domain**: Swap `config/code_mappings.py` and the 10 Gold table definitions, and the framework works for healthcare, manufacturing, finance, supply chain — any industry with structured data and coded values.
+4. **Gold Tables Auto-Generated from Semantic Layer** (NEW June 2026): Gold tables are no longer hand-coded. `gold_generator.py` reads the semantic layer (metric formulas, silver schemas, join paths) and auto-generates complete Gold table configurations. The AI Agent can create new analytical views on demand — "Give me Claims Frequency by occupancy and state" → Agent generates the Gold table.
 
-5. **Production-Grade (June 2026)**: Auto-compaction, CDC, Unity Catalog governance, Lakeflow DP with incremental refresh, MLflow 3 tracing, CLEARS evaluation, AI Gateway with PII detection and guardrails — everything you need to run at scale.
+5. **Vector Embeddings for Business Documents** (NEW June 2026): Regulatory documents (NFIP Manual, CRS Guide, insurance glossary) are parsed into chunks and indexed as vector embeddings. The Agent retrieves relevant regulatory context via semantic search — not just keyword matching. Grounds AI responses in authoritative business documents.
 
-6. **W3C Standards-Compliant**: SKOS for glossaries, DCAT for datasets, PROV for provenance, OTTR for mappings, SHACL for validation. Not a proprietary format — interoperable with enterprise knowledge graph systems.
+6. **Sellable to Any Domain**: Swap `config/code_mappings.py` and the 10 Gold table definitions, and the framework works for healthcare, manufacturing, finance, supply chain — any industry with structured data and coded values.
+
+7. **Production-Grade (June 2026)**: Auto-compaction, CDC, Unity Catalog governance, Lakeflow DP with incremental refresh, MLflow 3 tracing, CLEARS evaluation, AI Gateway with PII detection and guardrails — everything you need to run at scale.
+
+8. **W3C Standards-Compliant**: SKOS for glossaries, DCAT for datasets, PROV for provenance, OTTR for mappings, SHACL for validation. Centralized IRI minting following W3C Linked Data best practices. Not a proprietary format — interoperable with enterprise knowledge graph systems.
 
 ---
 
@@ -345,18 +351,23 @@ deployment = deploy_agent()
 print(f"Agent endpoint: {deployment.query_endpoint}")
 ```
 
-**8 Agent Tools**:
+**13 Agent Tools** (8 Query + 5 Gold Generation — NEW):
 
-| Tool | What It Does | Example Output |
+| Tool | Category | What It Does |
 |---|---|---|
-| `lookup_glossary(term)` | Find business definitions | "Loss Ratio: Claims paid / Premiums x 100" |
-| `get_metric_formula(name)` | Get SQL formula for a KPI | `SUM(claims) / NULLIF(SUM(premiums), 0) * 100` |
-| `resolve_code(field, value)` | Decode a coded field | "VE -> High-risk coastal flood zone" |
-| `find_join_path(table_a, table_b)` | Find how to join two tables | "Join on: policy_id, Cardinality: 1:N" |
-| `list_datasets()` | List all Gold tables | 10 tables with descriptions |
-| `query_semantic_graph(sparql)` | Explore the RDF graph | SPARQL results as JSON |
-| `validate_sql_against_semantics(sql)` | Check SQL correctness | "2 tables referenced, 1 metric detected" |
-| `get_semantic_context()` | Full semantic landscape | All tables, metrics, relationships |
+| `lookup_glossary(term)` | Query | Find business definitions |
+| `get_metric_formula(name)` | Query | Get SQL formula for a KPI |
+| `resolve_code(field, value)` | Query | Decode a coded field |
+| `find_join_path(table_a, table_b)` | Query | Find how to join two tables |
+| `list_datasets()` | Query | List all Gold tables |
+| `query_semantic_graph(sparql)` | Query | Explore the RDF graph |
+| `validate_sql_against_semantics(sql)` | Query | Check SQL correctness |
+| `get_semantic_context()` | Query | Full semantic landscape |
+| **`generate_gold_table(metric, dims)`** | 🆕 **Generation** | **CREATE a new Gold table from a metric** |
+| **`list_metrics_available()`** | 🆕 **Generation** | **List all metrics that can become Gold tables** |
+| **`list_silver_schemas()`** | 🆕 **Generation** | **Show available Silver source fields** |
+| **`find_gold_config(table)`** | 🆕 **Generation** | **Retrieve an existing Gold table's full config** |
+| **`deploy_gold_table(table, mode)`** | 🆕 **Generation** | **Deploy a generated Gold table to the pipeline** |
 
 #### Using Agent Tools Directly
 
@@ -377,6 +388,73 @@ print(result["metrics"][0]["formula_sql"])
 
 ---
 
+### Step 6: Gold Table Auto-Generation (NEW — Architectural Fix)
+
+**This is the key architectural fix.** Gold tables are no longer hand-coded. They're auto-generated from the semantic layer:
+
+```python
+from gold.gold_generator import GoldConfigGenerator
+
+# The generator reads the semantic layer (metric formulas, silver schemas,
+# entity relationships) and produces complete, executable Gold table configs.
+gen = GoldConfigGenerator()
+gen.load_semantic_layer()        # Read metric formulas, relationships, glossary
+configs = gen.generate_all()     # Auto-generate all 10 Gold tables
+
+# Each config is fully executable
+for cfg in configs:
+    print(f"{cfg.table_name}: {len(cfg.dimensions)} dims, {len(cfg.measures)} measures")
+    print(cfg.to_sql())          # Get the SQL
+    print(cfg.to_pyspark_code()) # Get the Lakeflow DP code
+
+# The AI Agent can create Gold tables ON DEMAND
+config = gen.generate_for_metric("Claims Frequency", dimensions=["state", "year"])
+print(f"Generated: {config.table_name}")
+print(config.to_sql())
+# -> SELECT state, year, COUNT(claimNumber) / NULLIF(COUNT(DISTINCT policyNumber), 0)
+#    AS claims_frequency FROM silver_claims GROUP BY state, year
+
+# Export all as executable PySpark
+gen.export_pyspark("gold/generated_tables.py")  # Ready to deploy!
+```
+
+**What this fixes**: The previous architecture had metric formulas defined in the semantic layer but duplicated as hardcoded PySpark in `dlt_gold_pipeline.py`. Now, define a metric once in the semantic catalog → the generator creates the Gold table → the Agent can create new ones on user request.
+
+---
+
+### Step 7: Business Document Vector Search (NEW)
+
+**Regulatory documents become searchable.** The semantic layer now ingests business documents (NFIP Manual, CRS Guide, insurance glossary) and indexes them as vector embeddings:
+
+```python
+from semantic.business_docs_ingestion import ingest_business_docs
+from semantic.vector_embeddings import EmbeddingGenerator, VectorStore
+
+# Ingest regulatory documents
+ingest_business_docs(download=True)
+# -> 5 documents → 25 parsed chunks with topics
+
+# Build vector index
+gen = EmbeddingGenerator()
+gen.initialize()
+store = VectorStore(gen)
+store.index_from_json("data/semantic/business_docs/document_chunks.json")
+
+# Semantic search — find relevant regulatory context
+results = store.search("What defines a repetitive loss property?", top_k=3)
+for r in results:
+    print(f"[{r.rank}] {r.chunk.doc_title}: {r.chunk.section} (score={r.score:.3f})")
+    print(f"    {r.chunk.chunk_text[:200]}...")
+
+# Search results are formatted as LLM context for the Agent
+context = store.search_with_context("How are flood zones classified?")
+# The Agent uses this context to ground its responses in authoritative documents
+```
+
+**Architecture**: Business documents (PDF/HTML) → Parsed chunks → Vector embeddings → Semantic search → Retrieved context → LLM grounding. This closes the gap between unstructured business knowledge and structured AI responses.
+
+---
+
 ## Project Structure
 
 ```
@@ -394,17 +472,22 @@ Semantic_Medallion_Architecture/
 ├── semantic/                               # SEMANTIC KNOWLEDGE SPACE (maplib-powered)
 │   ├── maplib_engine.py                    # Core RDF engine (Model, Template, SPARQL, export)
 │   ├── knowledge_graph_builder.py          # Builds complete RDF graph from code mappings + metrics
+│   ├── iri_minting.py                      # 🆕 Centralized IRI generation (W3C Linked Data standards)
+│   ├── vector_embeddings.py                # 🆕 Business document → embeddings → semantic search
+│   ├── business_docs_ingestion.py          # 🆕 Regulatory document download, parsing, chunking
 │   ├── sparql_queries.py                   # 30+ pre-built SPARQL queries for common lookups
 │   └── shacl_shapes.py                     # SHACL validation shapes (pyshacl)
 │
-├── gold/                                   # GOLD LAYER (real Spark 4.0 aggregations)
-│   ├── risk_scoring_engine.py              # Composite risk scoring (0-100) with weighted factors
-│   └── dlt_gold_pipeline.py                # Lakeflow DP pipeline (dp API) — all 10 Gold tables
+├── gold/                                   # GOLD LAYER (auto-generated from semantic layer)
+│   ├── gold_generator.py                   # 🆕 Auto-generates Gold tables from semantic layer metrics
+│   ├── dlt_gold_pipeline.py                # Lakeflow DP pipeline — 10 Gold tables (reference impl)
+│   └── risk_scoring_engine.py              # Composite risk scoring (0-100) with weighted factors
 │
 ├── ai_interface/                           # AI INTERFACE LAYER (Mosaic AI Agent Framework)
 │   ├── databricks_agent.py                 # Mosaic AI Agent (Managed MCP + Lakebase + AI Gateway)
-│   ├── agent_tools.py                      # 8 Managed MCP tools (Unity Catalog Functions)
-│   └── query_engine.py                     # NL->SQL engine (Anthropic API + semantic context)
+│   ├── agent_tools.py                      # 13 Managed MCP tools (8 query + 5 Gold generation)
+│   ├── gold_generation_tools.py            # 🆕 Agent tools for creating Gold tables on demand
+│   └── query_engine.py                     # NL->SQL engine (reads from semantic layer RDF)
 │
 ├── bronze/                                 # BRONZE LAYER
 │   └── fema_api_client.py                  # FEMA OpenFEMA API client (pagination, dedup)
@@ -423,10 +506,11 @@ Semantic_Medallion_Architecture/
 │   │   └── 00_setup_unity_catalog.py       # Creates UC catalog, schemas, Delta tables
 │   └── workflows/                          # Workflow JSON definitions
 │
-├── tests/                                  # COMPREHENSIVE TEST SUITE (93 tests, 100% pass)
+├── tests/                                  # COMPREHENSIVE TEST SUITE (239 tests, 100% pass)
+│   ├── test_gold_generator.py              # 🆕 Gold auto-generation, IRI minting, agent tools, vectors
 │   ├── test_semantic_maplib.py             # Core engine: templates, mapping, SPARQL, export
 │   ├── test_semantic_sparql.py             # 30+ SPARQL queries: glossary, metrics, codes
-│   └── test_agent_tools.py                 8 agent tools: glossary, metrics, codes, joins
+│   └── test_agent_tools.py                 # 13 agent tools: glossary, metrics, codes, Gold gen
 │
 └── data/                                   # Local data storage (for development mode)
 ```
@@ -1197,16 +1281,22 @@ FULLY AUTOMATED (🤖🤖🤖)              SEMI-AUTOMATED (🤖🧑)           
 ## Running Tests
 
 ```bash
-# All tests (93 tests, 100% pass rate)
+# All tests (239 tests, 100% pass rate)
 pytest tests/ -v
 
 # Specific test files
 pytest tests/test_semantic_maplib.py -v    # Core engine (38 tests)
 pytest tests/test_semantic_sparql.py -v    # SPARQL queries (25 tests)
 pytest tests/test_agent_tools.py -v         # Agent tools (29 tests)
+pytest tests/test_gold_generator.py -v     # 🆕 Gold auto-generation + IRI + vectors (30 tests)
+
+# New module tests (June 2026)
+pytest tests/test_gold_generator.py::TestGoldConfigGenerator -v   # Gold auto-generation
+pytest tests/test_gold_generator.py::TestIRIMinter -v              # IRI minting
+pytest tests/test_gold_generator.py::TestVectorEmbeddings -v      # Vector search
 
 # With coverage
-pytest tests/ --cov=semantic --cov=ai_interface --cov-report=html
+pytest tests/ --cov=semantic --cov=ai_interface --cov=gold --cov-report=html
 ```
 
 **Test coverage**:

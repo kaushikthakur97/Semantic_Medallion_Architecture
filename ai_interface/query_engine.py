@@ -163,74 +163,82 @@ class SemanticContextProvider:
         self._context_cache: Optional[SemanticContext] = None
 
     def build_context(self) -> SemanticContext:
-        """Build comprehensive semantic context."""
+        """
+        Build comprehensive semantic context from the Semantic Layer RDF graph.
+
+        This reads from the KnowledgeGraphBuilder (which wraps maplib's SKS)
+        instead of duplicating hardcoded data. Falls back to built-in catalogs
+        if the SKS is not available.
+        """
         ctx = SemanticContext()
 
-        # Gold tables
-        ctx.gold_tables = [
-            {"name": "gold_claim_summary", "description": "Pre-aggregated claims by time, geography, flood zone, and occupancy type"},
-            {"name": "gold_flood_risk_by_zone", "description": "Flood risk stratification by zone, state, and year"},
-            {"name": "gold_loss_ratio_analysis", "description": "Loss ratio (claims paid / coverage) by segment"},
-            {"name": "gold_repetitive_loss_hotspots", "description": "Geographic clustering of repeat-loss properties"},
-            {"name": "gold_community_risk_index", "description": "Composite risk index for NFIP communities"},
-            {"name": "gold_severity_trends", "description": "Claims severity time series by zone and state"},
-            {"name": "gold_building_risk_profile", "description": "Risk profile by building characteristics"},
-            {"name": "gold_policy_penetration", "description": "Policy penetration rates by geography"},
-        ]
+        # Try to read from the semantic knowledge graph first
+        try:
+            from semantic.knowledge_graph_builder import (
+                KnowledgeGraphBuilder, GOLD_TABLE_CATALOG, METRICS_CATALOG,
+                ENTITY_RELATIONSHIPS, _build_default_glossary,
+            )
+            from config.code_mappings import ALL_CODE_MAPPINGS
 
-        # Glossary entries (key fields)
-        ctx.glossary_entries = [
-            {"business_term": "Building Claim Payout", "technical_name": "amountPaidOnBuildingClaim", "type": "decimal(18,2)", "definition": "Dollar amount paid to policyholder for structural damage. Negative = re-issued check."},
-            {"business_term": "Contents Claim Payout", "technical_name": "amountPaidOnContentsClaim", "type": "decimal(18,2)", "definition": "Dollar amount paid for damaged contents. Negative = re-issued check."},
-            {"business_term": "ICC Claim Payout", "technical_name": "amountPaidOnIncreasedCostOfComplianceClaim", "type": "decimal(18,2)", "definition": "Payment for bringing building into compliance with floodplain regulations after substantial damage."},
-            {"business_term": "Building Coverage Limit", "technical_name": "totalBuildingInsuranceCoverage", "type": "decimal(18,2)", "definition": "Maximum building coverage under the policy."},
-            {"business_term": "Contents Coverage Limit", "technical_name": "totalContentsInsuranceCoverage", "type": "decimal(18,2)", "definition": "Maximum contents coverage under the policy."},
-            {"business_term": "Flood Risk Zone", "technical_name": "ratedFloodZone", "type": "text", "definition": "NFIP flood zone from FIRM. Values: VE(coastal high), AE/A(high with BFE), X(moderate-low), D(undetermined)."},
-            {"business_term": "Date of Loss", "technical_name": "dateOfLoss", "type": "datetime", "definition": "Date water first entered the insured building."},
-            {"business_term": "Property State", "technical_name": "state", "type": "text", "definition": "Two-letter US state/territory abbreviation."},
-            {"business_term": "Occupancy Type", "technical_name": "occupancyType", "type": "smallint", "definition": "1=Single Family, 2=2-4 Units, 3=5+ Units, 4=Non-Residential."},
-            {"business_term": "Number of Floors", "technical_name": "numberOfFloorsInTheInsuredBuilding", "type": "smallint", "definition": "1=One, 2=Two, 3=Three+, 4=Split-level, 5=Manufactured, 6=Townhouse."},
-            {"business_term": "Basement Type", "technical_name": "basementEnclosureCrawlspaceType", "type": "smallint", "definition": "0=None, 1=Finished, 2=Unfinished, 3=Crawlspace, 4=Subgrade."},
-            {"business_term": "CRS Discount Class", "technical_name": "crsClassificationCode", "type": "smallint", "definition": "Community Rating System class 1-10. Class 1 = 45% SFHA discount, Class 10 = no discount."},
-            {"business_term": "Elevation Difference", "technical_name": "elevationDifference", "type": "integer", "definition": "Difference (ft) between lowest floor and BFE. Positive = above BFE (safer). 9999 = not reported."},
-        ]
+            # Build knowledge graph for live querying
+            builder = KnowledgeGraphBuilder()
+            builder.build_all()
 
-        # Metric definitions
-        ctx.metric_definitions = [
-            {"name": "loss_ratio", "display_name": "Loss Ratio", "formula": "SUM(building_claim_paid + contents_claim_paid) / NULLIF(SUM(building_coverage + contents_coverage), 0)", "dimensions": ["state", "rated_flood_zone", "occupancy_type", "year", "month"]},
-            {"name": "claims_frequency", "display_name": "Claims Frequency", "formula": "COUNT(DISTINCT claimNumber) / COUNT(DISTINCT policyNumber)", "dimensions": ["state", "rated_flood_zone", "year"]},
-            {"name": "average_severity", "display_name": "Average Severity", "formula": "AVG(amountPaidOnBuildingClaim + amountPaidOnContentsClaim)", "dimensions": ["state", "rated_flood_zone", "year", "month"]},
-            {"name": "composite_risk_score", "display_name": "Composite Risk Score", "formula": "0.40*flood_zone_score + 0.30*elevation_score + 0.20*loss_history_score + 0.10*community_score", "dimensions": ["state", "county", "flood_zone"]},
-        ]
+            # Gold tables from DCAT catalog
+            ctx.gold_tables = []
+            for ds in GOLD_TABLE_CATALOG:
+                ctx.gold_tables.append({
+                    "name": ds["table_name"],
+                    "description": ds["description"],
+                })
 
-        # Relationships
-        ctx.relationships = [
-            {"left": "gold_claim_summary", "right": "gold_policy_penetration", "join_condition": "policy_number = policy_number AND as_of_date = as_of_date", "cardinality": "many-to-one"},
-            {"left": "gold_claim_summary", "right": "gold_community_risk_index", "join_condition": "community_id = community_id", "cardinality": "many-to-one"},
-            {"left": "gold_loss_ratio_analysis", "right": "gold_flood_risk_by_zone", "join_condition": "state = state AND rated_flood_zone = rated_flood_zone AND year = year", "cardinality": "one-to-one"},
-        ]
+            # Glossary from RDF (or built-in)
+            glossary = _build_default_glossary()
+            ctx.glossary_entries = []
+            for g in glossary[:30]:  # Limit to avoid context overflow
+                ctx.glossary_entries.append({
+                    "business_term": g["pref_label"],
+                    "technical_name": g["iri"].split("/")[-1].lower(),
+                    "type": "text",
+                    "definition": g["definition"][:200],
+                })
 
-        # Code filters
-        ctx.code_filters = {
-            "ratedFloodZone": [
-                {"code": "VE", "label": "Coastal High Hazard (Velocity Zone)"},
-                {"code": "AE", "label": "High Risk (BFE Determined)"},
-                {"code": "A", "label": "High Risk (No BFE)"},
-                {"code": "X", "label": "Moderate-Low Risk"},
-                {"code": "D", "label": "Undetermined Risk"},
-            ],
-            "occupancyType": [
-                {"code": "1", "label": "Single Family"},
-                {"code": "2", "label": "2-4 Units"},
-                {"code": "3", "label": "5+ Units"},
-                {"code": "4", "label": "Non-Residential"},
-            ],
-            "crsClassificationCode": [
-                {"code": "1", "label": "Class 1 (45% discount)"},
-                {"code": "5", "label": "Class 5 (25% discount)"},
-                {"code": "10", "label": "Class 10 (No discount)"},
-            ],
-        }
+            # Metrics from METRICS_CATALOG
+            ctx.metric_definitions = []
+            for m in METRICS_CATALOG:
+                ctx.metric_definitions.append({
+                    "name": m["pref_label"].lower().replace(" ", "_"),
+                    "display_name": m["pref_label"],
+                    "formula": m["formula_sql"],
+                    "dimensions": ["state", "rated_flood_zone", "year"],
+                })
+
+            # Relationships
+            ctx.relationships = []
+            for r in ENTITY_RELATIONSHIPS:
+                ctx.relationships.append({
+                    "left": r["source_entity"].split("/")[-1],
+                    "right": r["target_entity"].split("/")[-1],
+                    "join_condition": r["join_condition"],
+                    "cardinality": r["cardinality"],
+                })
+
+            # Code filters from ALL_CODE_MAPPINGS
+            ctx.code_filters = {}
+            for field_name, mapping in ALL_CODE_MAPPINGS.items():
+                if isinstance(mapping, dict):
+                    entries = []
+                    for code, info in list(mapping.items())[:5]:
+                        label = info.get("label", str(info)) if isinstance(info, dict) else str(info)
+                        entries.append({"code": str(code), "label": str(label)})
+                    if entries:
+                        ctx.code_filters[field_name] = entries
+
+        except (ImportError, Exception) as e:
+            # Fallback to minimal built-in context
+            logger = __import__('logging').getLogger(__name__)
+            logger.warning("Could not build context from SKS: %s — using minimal fallback", e)
+            self._build_minimal_context(ctx)
 
         # Sample questions
         ctx.sample_questions = [
@@ -243,6 +251,22 @@ class SemanticContextProvider:
 
         self._context_cache = ctx
         return ctx
+
+    def _build_minimal_context(self, ctx: SemanticContext) -> None:
+        """Build a minimal semantic context when the SKS is unavailable."""
+        ctx.gold_tables = [
+            {"name": "gold_claim_summary", "description": "Pre-aggregated claims by time, geography, flood zone, and occupancy type"},
+            {"name": "gold_loss_ratio_analysis", "description": "Loss ratio by segment"},
+            {"name": "gold_repetitive_loss_hotspots", "description": "Geographic clustering of repeat-loss properties"},
+            {"name": "gold_community_risk_index", "description": "Composite risk index for NFIP communities"},
+            {"name": "gold_risk_scoring", "description": "Individual property risk scores"},
+        ]
+        ctx.glossary_entries = [
+            {"business_term": "Loss Ratio", "technical_name": "loss_ratio_pct", "type": "decimal",
+             "definition": "Ratio of total claims paid to total premiums earned, as a percentage."},
+            {"business_term": "Flood Zone", "technical_name": "ratedFloodZone", "type": "text",
+             "definition": "NFIP flood zone from FIRM. VE=coastal high, AE=high with BFE, X=moderate-low."},
+        ]
 
 
 # ===========================================================================

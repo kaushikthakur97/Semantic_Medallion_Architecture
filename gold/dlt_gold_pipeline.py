@@ -11,6 +11,23 @@ automatic dependency resolution, incremental refresh, and auto-compaction.
 > Declarative Pipelines (LDP/SDP). The API migrated from `dlt` (deprecated) to
 > `pyspark.pipelines` (`dp`). This module uses the current dp API.
 
+ARCHITECTURAL FIX (June 2026):
+  Previously, all 10 Gold tables were manually hardcoded with duplicate SQL
+  expressions. Now, gold/gold_generator.py READS the semantic layer
+  (metric formulas, silver schemas, entity relationships) and AUTO-GENERATES
+  Gold table configurations. The manual materialized views below remain as
+  the canonical reference implementation; the generated versions in
+  gold/generated_tables.py are the automated equivalent.
+
+  To regenerate Gold tables from the semantic layer:
+    python -m gold.gold_generator
+
+  To create a new Gold table on demand (via AI Agent):
+    from gold.gold_generator import GoldConfigGenerator
+    gen = GoldConfigGenerator()
+    gen.load_semantic_layer()
+    config = gen.generate_for_metric("Claims Frequency", dimensions=["state", "year"])
+
 KPIs computed:
   1. Loss Ratio — SUM(claims_paid) / NULLIF(SUM(premiums_earned), 0)
   2. Claims Frequency — COUNT(claims) / COUNT(DISTINCT policies)

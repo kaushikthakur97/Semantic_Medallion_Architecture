@@ -529,17 +529,29 @@ def get_agent_tool_definitions() -> List[Dict[str, Any]]:
     """
     Return tool definitions formatted for Databricks Agent configuration.
 
+    Includes both the original 8 query tools and the 5 new Gold generation tools.
+
     Returns:
         List of tool specs compatible with Databricks Agent API
     """
+    # Combine query tools with gold generation tools
+    all_tools = dict(AGENT_TOOLS)
+    all_descs = dict(TOOL_DESCRIPTIONS)
+
+    try:
+        from ai_interface.gold_generation_tools import (
+            GOLD_GENERATION_TOOLS, GOLD_GENERATION_TOOL_DESCRIPTIONS
+        )
+        all_tools.update(GOLD_GENERATION_TOOLS)
+        all_descs.update(GOLD_GENERATION_TOOL_DESCRIPTIONS)
+    except ImportError:
+        pass  # Gold generation tools not available in this environment
+
     return [
         {
             "name": name,
-            "description": desc,
+            "description": all_descs.get(name, ""),
             "function": func,
         }
-        for name, (func, desc) in {
-            k: (AGENT_TOOLS[k], TOOL_DESCRIPTIONS[k])
-            for k in AGENT_TOOLS
-        }.items()
+        for name, func in all_tools.items()
     ]

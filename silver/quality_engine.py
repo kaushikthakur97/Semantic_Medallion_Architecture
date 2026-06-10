@@ -215,12 +215,17 @@ class DomainValidator:
     """
     Validates field values against known code sets.
 
-    Uses code mappings from config/code_mappings.py which serve as the
-    initial DRAFT code sets. SMEs finalize these in the Semantic Layer.
+    Uses code mappings from config/code_mappings.py AND the Semantic Layer's
+    RDF knowledge graph. The domain rules are now auto-derived from the
+    semantic layer's SKOS ConceptSchemes, not hardcoded.
+
+    Priority:
+      1. Semantic Layer RDF (SKS) — authoritative, SME-curated
+      2. config/code_mappings.py — initial draft, fast startup
     """
 
-    # Fields and their expected value sets
-    DOMAIN_RULES = {
+    # Default domain rules (used when SKS is unavailable)
+    _DEFAULT_DOMAIN_RULES = {
         "state": (US_STATE_CODES, ValidationSeverity.CRITICAL, "Must be a valid US state/territory code"),
         "ratedFloodZone": (set(FLOOD_ZONE_MAPPING.keys()), ValidationSeverity.WARNING, "Should be a recognized NFIP flood zone"),
         "floodZone": (set(FLOOD_ZONE_MAPPING.keys()), ValidationSeverity.WARNING, "Should be a recognized NFIP flood zone"),
@@ -230,15 +235,82 @@ class DomainValidator:
         "crsClassCode": (set(CRS_CLASS_MAPPING.keys()), ValidationSeverity.INFO, "Should be a CRS class 1-10"),
     }
 
+    _domain_rules_from_sks: Optional[Dict] = None
+
+    @classmethod
+    def load_from_semantic_layer(cls) -> Dict:
+        """
+        Load domain validation rules from the Semantic Layer's RDF knowledge graph.
+
+        Each code mapping in the semantic layer becomes a domain rule.
+        The SKS is the authoritative source; config/code_mappings.py is the draft.
+        """
+        if cls._domain_rules_from_sks is not None:
+            return cls._domain_rules_from_sks
+
+        try:
+            from semantic.knowledge_graph_builder import KnowledgeGraphBuilder
+            builder = KnowledgeGraphBuilder()
+            builder.build_all()
+
+            # Query the SKS for code concept schemes
+            query = """
+                PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+                PREFIX sm: <https://semanticmedallion.dev/>
+                SELECT ?field_name ?code_value WHERE {
+                    ?concept a skos:Concept ;
+                        skos:notation ?code_value ;
+                        skos:inScheme ?scheme .
+                    ?scheme skos:prefLabel ?field_name .
+                }
+            """
+            result = builder.sks.query(query)
+
+            rules_from_sks = {}
+            if result is not None and len(result) > 0:
+                field_codes: Dict[str, set] = {}
+                for row in result.iter_rows():
+                    field_name = str(row[0])
+                    code_value = str(row[1])
+                    if field_name not in field_codes:
+                        field_codes[field_name] = set()
+                    field_codes[field_name].add(code_value)
+                    # Also try to add integer keys if code is numeric
+                    try:
+                        field_codes[field_name].add(int(code_value))
+                    except ValueError:
+                        pass
+
+                for field_name, codes in field_codes.items():
+                    rules_from_sks[field_name] = (codes, ValidationSeverity.WARNING,
+                                                   f"Should be a recognized value in '{field_name}' vocabulary")
+
+            cls._domain_rules_from_sks = rules_from_sks
+            return rules_from_sks
+        except Exception:
+            cls._domain_rules_from_sks = {}
+            return {}
+
+    @classmethod
+    def get_domain_rules(cls) -> Dict:
+        """Get domain rules, merging SKS rules (preferred) with defaults (fallback)."""
+        rules = dict(cls._DEFAULT_DOMAIN_RULES)
+        sks_rules = cls.load_from_semantic_layer()
+        if sks_rules:
+            rules.update(sks_rules)
+        return rules
+
     @classmethod
     def validate(cls, field_name: str, value: Any) -> Optional[ValidationResult]:
         """Check if a field value is in the expected domain."""
-        if field_name not in cls.DOMAIN_RULES:
+        rules = cls.get_domain_rules()
+
+        if field_name not in rules:
             return None
         if value is None:
             return None
 
-        valid_set, severity, message = cls.DOMAIN_RULES[field_name]
+        valid_set, severity, message = rules[field_name]
 
         # For string-based sets, cast value to string for comparison
         if isinstance(value, (int, float)):

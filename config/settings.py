@@ -285,6 +285,7 @@ class AgentConfig:
 
     # Tool access (exposed as Managed MCP tools via UC)
     enabled_tools: List[str] = field(default_factory=lambda: [
+        # Query tools (read-only)
         "lookup_glossary",
         "get_metric_formula",
         "resolve_code",
@@ -292,6 +293,12 @@ class AgentConfig:
         "list_datasets",
         "validate_sql_against_semantics",
         "get_semantic_context",
+        # Gold generation tools (write capability)
+        "generate_gold_table",
+        "list_metrics_available",
+        "list_silver_schemas",
+        "find_gold_config",
+        "deploy_gold_table",
     ])
 
     # Lakebase persistent memory (new in 2026)
