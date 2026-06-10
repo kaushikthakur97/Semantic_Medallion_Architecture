@@ -68,7 +68,7 @@ pip install -r requirements.txt
 # 4. Run the full pipeline locally (no Databricks needed — uses local Delta Lake)
 python -m orchestration.pipeline_runner
 
-# 5. Run the test suite (93 tests)
+# 5. Run the test suite (239 tests)
 pytest tests/ -v
 
 # 6. Deploy to Databricks
@@ -102,20 +102,19 @@ databricks bundle run semantic_medallion_pipeline
 │  Unity Catalog Schema: semantic_medallion.semantic             │
 │  ┌──────────────────────────────────────────────────────┐    │
 │  │ RDF Knowledge Graph (maplib + Polars + Apache Arrow)  │    │
-│  │ • Glossary Concepts (SKOS) — 15+ business terms      │    │
-│  │ • Metric Definitions (sm:Metric) — 10 KPIs with SQL  │    │
-│  │ • Dataset Catalog (DCAT) — 10 Gold tables described  │    │
+│  │ • Glossary Concepts (SKOS) — domain business terms    │    │
+│  │ • Metric Definitions (sm:Metric) — KPIs with SQL     │    │
+│  │ • Dataset Catalog (DCAT) — Gold tables described     │    │
 │  │ • Code Schemes (SKOS ConceptScheme) — domain codes    │    │
 │  │ • Entity Relationships (sm:Relationship) — join paths│    │
-│  │ • SPARQL Engine — 30+ pre-built queries              │    │
+│  │ • SPARQL Engine — pre-built queries                  │    │
 │  └──────────────────────────────────────────────────────┘    │
 └────────────────────┬─────────────────────────────────────────┘
                      │ reads/writes via Lakeflow Declarative Pipelines
 ┌────────────────────▼─────────────────────────────────────────┐
-│                  GOLD LAYER (10 Tables)                        │
+│                  GOLD LAYER (Auto-generated)                    │
 │  Unity Catalog: semantic_medallion.gold.*                      │
-│  Aggregated KPIs: Loss Ratio, Claims Frequency,                │
-│  Risk Scores, Premium Adequacy, Policy Penetration            │
+│  Generated from semantic layer metrics + Silver schemas        │
 │  Auto-compacted, Change Data Feed enabled                     │
 └────────────────────┬─────────────────────────────────────────┘
                      │
@@ -181,9 +180,9 @@ GROUP BY state
 ORDER BY loss_ratio_pct DESC;
 ```
 
-**What happens**: The Lakeflow Declarative Pipeline in `gold/dlt_gold_pipeline.py` (using `@dp.materialized_view()`) computes all 10 Gold tables from Silver data using Spark SQL aggregations with window functions, percentiles, and multi-table joins. All tables have auto-compaction and CDC enabled. Built on Spark 4.0+ (DBR 17.3 LTS).
+**What happens**: Gold tables are **auto-generated from the semantic layer** by `gold/gold_generator.py`, which reads metric formulas, Silver schemas, and entity relationships to produce complete `GoldTableConfig` objects. Each config generates both SQL and PySpark. The Lakeflow Declarative Pipeline in `gold/dlt_gold_pipeline.py` (using `@dp.materialized_view()`) provides reference implementations. All tables have auto-compaction and CDC enabled. Built on Spark 4.0+ (DBR 17.3 LTS).
 
-**10 Gold Tables**:
+**Gold Tables** (auto-generated; domain-specific — these represent the FEMA insurance example):
 
 | Table | What It Contains | KPI |
 |---|---|---|
@@ -196,7 +195,7 @@ ORDER BY loss_ratio_pct DESC;
 | `gold_building_risk_profile` | Risk by building type | Risk by occupancy/basement/floors |
 | `gold_policy_penetration` | Coverage gaps by geography | **Policy Penetration Rate** |
 | `gold_premium_adequacy` | Premium vs claims paid | **Premium Adequacy Ratio** |
-| `gold_risk_scoring` | Per-property risk scores | **Composite Risk Score** (0-100) |
+| `gold_risk_scoring` | Per-property risk scores | **Composite Risk Score** (0-100)**
 
 ---
 
@@ -225,10 +224,10 @@ builder.export_all("./knowledge_graph/")
 
 **What happens**: maplib's OTTR template engine maps DataFrames -> RDF triples. The resulting knowledge graph contains:
 - **195+ triples** describing the entire data landscape
-- **SKOS Concepts**: 15+ business glossary terms with definitions
-- **sm:Metric instances**: 10 KPIs with executable SQL formulas
-- **dcat:Dataset entries**: All 10 Gold tables with descriptions
-- **sm:Relationship entries**: 8+ join paths with cardinalities
+- **SKOS Concepts**: Business glossary terms with definitions
+- **sm:Metric instances**: KPIs with executable SQL formulas
+- **dcat:Dataset entries**: All Gold tables with descriptions
+- **sm:Relationship entries**: Join paths with cardinalities
 - **Code concepts**: Resolvable from `config/code_mappings.py`
 
 **OTTR Template example** (GlossaryEntry):
@@ -399,7 +398,7 @@ from gold.gold_generator import GoldConfigGenerator
 # entity relationships) and produces complete, executable Gold table configs.
 gen = GoldConfigGenerator()
 gen.load_semantic_layer()        # Read metric formulas, relationships, glossary
-configs = gen.generate_all()     # Auto-generate all 10 Gold tables
+configs = gen.generate_all()     # Auto-generate all Gold tables from semantic metrics
 
 # Each config is fully executable
 for cfg in configs:
@@ -480,7 +479,7 @@ Semantic_Medallion_Architecture/
 │
 ├── gold/                                   # GOLD LAYER (auto-generated from semantic layer)
 │   ├── gold_generator.py                   # 🆕 Auto-generates Gold tables from semantic layer metrics
-│   ├── dlt_gold_pipeline.py                # Lakeflow DP pipeline — 10 Gold tables (reference impl)
+│   ├── dlt_gold_pipeline.py                # Lakeflow DP pipeline — Gold tables (reference implementation)
 │   └── risk_scoring_engine.py              # Composite risk scoring (0-100) with weighted factors
 │
 ├── ai_interface/                           # AI INTERFACE LAYER (Mosaic AI Agent Framework)
@@ -566,7 +565,7 @@ databricks bundle run semantic_medallion_pipeline
 | Unity Catalog Volume: `semantic_graphs` | RDF knowledge graph storage (Turtle, Parquet) |
 | Lakeflow DP Pipeline | Bronze→Silver→Gold automation (was DLT) |
 | Workflow (8 tasks) | End-to-end orchestration with retries |
-| Model Serving Endpoint | Mosaic AI Agent with 8 Managed MCP tools |
+| Model Serving Endpoint | Mosaic AI Agent with 13 Managed MCP tools |
 | Quality Monitors | Lakehouse Monitoring on Gold tables |
 | Notebooks | Interactive exploration |
 
@@ -1268,11 +1267,12 @@ FULLY AUTOMATED (🤖🤖🤖)              SEMI-AUTOMATED (🤖🧑)           
 | `semantic/knowledge_graph_builder.py` — `METRICS_CATALOG` | 8-15 KPIs with SQL formulas | 2-5 days | 🧑 Manual (formulas need SME) |
 | `semantic/knowledge_graph_builder.py` — `GLOSSARY_ENTRIES` | 15-30 business terms with definitions | 1-3 days | 📋 Semi-auto (import from catalog + SME verify) |
 | `semantic/knowledge_graph_builder.py` — `GOLD_TABLE_CATALOG` | 8-12 Gold table descriptions | 0.5 day | 🤖 Auto-generated from Gold table schemas |
-| `gold/dlt_gold_pipeline.py` | 8-12 Gold table query logic | 3-7 days | 🧑 Manual (aggregation logic is domain-specific) |
+| `gold/dlt_gold_pipeline.py` | Gold table query logic (reference implementation) | 1-2 days | 🤖 Auto-generated by `gold_generator.py`; manual only for domain-specific refinements |
+| `gold/gold_generator.py` | Auto-generates Gold table configs from semantic layer | 0 days | 🤖 Fully automated — reads metric formulas + Silver schemas |
 | `ai_interface/databricks_agent.py` — `AGENT_SYSTEM_PROMPT` | Table list + KPI list in prompt | 0.5 day | 🤖 Auto-generated from `get_semantic_context()` |
 | **Everything else** | **UNCHANGED** | 0 | N/A |
 
-**Files you never touch**: `maplib_engine.py`, `sparql_queries.py`, `shacl_shapes.py`, `agent_tools.py`, `quality_engine.py`, `fema_api_client.py` (replace with your source), `settings.py` (configure, don't modify).
+**Files you never touch**: `maplib_engine.py`, `sparql_queries.py`, `shacl_shapes.py`, `agent_tools.py`, `gold_generation_tools.py`, `gold_generator.py`, `iri_minting.py`, `quality_engine.py`, `fema_api_client.py` (replace with your source), `settings.py` (configure, don't modify).
 
 > **💡 Pro tip**: Start with the **Fast Path** even if you don't have a catalog. Run the profiling tools on your source data first — they'll surface code fields, patterns, and missing descriptions automatically. That 30-minute automated profile run saves 2-3 hours of manual column-by-column inspection.
 
@@ -1305,7 +1305,7 @@ pytest tests/ --cov=semantic --cov=ai_interface --cov=gold --cov-report=html
 - SPARQL SELECT, query_one, query_list, ASK conversions
 - Turtle, JSON-LD, NTriples, Parquet export
 - Knowledge graph builder (full build, validation, export)
-- All 8 agent tools (glossary, metrics, codes, joins, validation)
+- All 13 agent tools (glossary, metrics, codes, joins, validation, Gold generation)
 - Performance benchmarks (< 5s for 1000 concepts)
 
 ---
